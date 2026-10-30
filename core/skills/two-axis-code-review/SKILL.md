@@ -106,6 +106,10 @@ changes are in the configuration repository's `docs/THIRD-PARTY-SKILLS.md`.
   user-facing text and inline UI color literals (Android/Kotlin: the shared
   `guidelines/languages/kotlin-android.md`). Legacy code outside the diff is not
   flagged.
+- The Standards pass also checks diagnostic logging in the diff (shared
+  `guidelines/security-privacy-logging.md`): important new workflows are
+  observable, and logs are safe, useful, correctly levelled, routed through the
+  project's logger and not noisy.
 - No issue tracker is required. Without a findable spec, skip the Spec pass and say so.
 - The review is read-only. Report each finding with a proposed fix and wait for the
   user's go before changing code.

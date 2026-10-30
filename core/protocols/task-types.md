@@ -31,6 +31,7 @@ Owner: **Lead**; finders and verifiers are `reviewer` specialists (escalation fo
 - **reuse/duplication**: duplicated logic, a shared utility that should have been used, copy-paste drift.
 - **simplification**: over-abstraction, dead code, needless indirection.
 - **contracts/types**: wrong types, `any`, unsafe assertions, public-API traps.
+- **observability**: important workflows without diagnostic logs, unsafe or noisy logs, wrong levels, bypassed project logger (per [diagnostic logging](../guidelines/security-privacy-logging.md#diagnostic-logging)).
 
 Verify in refute mode. **Output:** `volN.md`, ranked confirmed-first, blocker → minor. For a small diff, the built-in single-pass `/code-review` is enough. Use this type when the surface needs parallel coverage. When a spec or ticket exists, the `two-axis-code-review` skill adds a separate Standards/Spec report; it uses the same `reviewer` role, not extra agents.
 

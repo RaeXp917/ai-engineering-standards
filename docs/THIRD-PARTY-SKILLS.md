@@ -130,6 +130,8 @@ Shared facts for all three:
     rules win.
   - The Standards pass always checks new or modified UI code for hardcoded
     user-facing text and UI color literals (shared Kotlin/Android guideline).
+  - The Standards pass also checks diagnostic logging: observable workflows and
+    safe, useful, non-noisy logs (shared diagnostic logging standard).
 - **Compatibility:** none beyond the adaptations.
 - **Status:** Installed / Partially verified. Claude Code lists the skill (headless
   discovery check, 2026-10-30). Codex has the identical folder in `~/.agents/skills`;
