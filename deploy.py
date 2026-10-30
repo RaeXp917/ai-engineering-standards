@@ -285,10 +285,13 @@ def merge_hook(settings: dict, command: str) -> dict:
 
 
 def merge_settings(settings: dict, hook_cmd: str, session_cmd: str,
-                   lead_model: str | None) -> dict:
-    """Return settings with both our hooks and (if given) the Lead model; input not mutated."""
-    merged = merge_hook(settings, hook_cmd)
-    _upsert_command_hook(merged, "SessionStart", SESSION_HOOK_ID, session_cmd, None)
+                   lead_model: str | None, *, install_hooks: bool = True) -> dict:
+    """Merge attribution, optional hooks and chosen Lead model without mutating input."""
+    merged = merge_hook(settings, hook_cmd) if install_hooks else json.loads(json.dumps(settings))
+    if install_hooks:
+        _upsert_command_hook(merged, "SessionStart", SESSION_HOOK_ID, session_cmd, None)
+    # Claude Code >= 2.1.281: disable commit, PR and session-link attribution together.
+    merged["attribution"] = False
     if lead_model:
         merged["model"] = lead_model
     return merged
@@ -389,6 +392,11 @@ class Deployer:
         if dest.is_symlink() or dest.exists():
             bak_dir = self.target / ".deploy-backups"
             bak = bak_dir / f"{dest.name}.bak-{self.stamp}"
+            # Several deployments can share a second; never replace an earlier backup.
+            suffix = 0
+            while bak.exists() or bak.is_symlink():
+                suffix += 1
+                bak = bak_dir / f"{dest.name}.bak-{self.stamp}-{suffix}"
             self.log(f"backup  {dest}  ->  .deploy-backups/{bak.name}")
             if not self.dry:
                 bak_dir.mkdir(parents=True, exist_ok=True)
@@ -493,13 +501,13 @@ class Deployer:
             try:
                 settings = json.loads(settings_path.read_text(encoding="utf-8"))
             except json.JSONDecodeError as exc:
-                self.log(f"! {settings_path} is not valid JSON ({exc}); queue hook NOT installed")
+                self.log(f"! {settings_path} is not valid JSON ({exc}); queue hook NOT installed; attribution NOT changed")
                 return
         merged = merge_settings(settings, hook_command(self.shared / "bin" / "heavy.py"),
                                 session_hook_command(self.shared / "bin" / "worktrees.py"),
-                                lead_model)
+                                lead_model, install_hooks=self.hook)
         if merged == settings:
-            self.log(f"ok      {settings_path} (hooks and model already present)")
+            self.log(f"ok      {settings_path} (requested hooks, attribution and model already present)")
             return
         if settings_path.exists() and not self.dry:
             bak_dir = self.target / ".deploy-backups"
@@ -564,8 +572,9 @@ class Deployer:
         if not self.dry:
             path.write_text(json.dumps(settings, indent=2) + "\n", encoding="utf-8")
         model = f"; model {settings['model']}" if settings.get("model") else ""
-        self.log(f"hook    {path} (PreToolUse {HOOK_MATCHER} -> heavy queue; "
-                 f"SessionStart -> leftover worktrees{model})")
+        hooks = (f"PreToolUse {HOOK_MATCHER} -> heavy queue; SessionStart -> leftover worktrees; "
+                 if self.hook else "")
+        self.log(f"settings {path} ({hooks}attribution disabled{model})")
 
     def run(self) -> None:
         user = self.load_user_settings()
@@ -586,8 +595,8 @@ class Deployer:
         self.deploy_skills()
         self.deploy_bin()
         self.deploy_memory()
-        if self.hook and self.tool.hook == "settings":
-            self.deploy_hook(models.get(MAIN_SESSION_ROLE) if settings.lead_chosen else None)
+        if self.tool.hook == "settings":
+            self.deploy_hook(models.get(MAIN_SESSION_ROLE) if settings.lead_chosen and self.hook else None)
         elif self.hook and self.tool.hook == "plugin":
             self.deploy_plugin()
         elif self.hook and self.tool.hook == "sandbox":

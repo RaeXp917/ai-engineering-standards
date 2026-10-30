@@ -40,6 +40,20 @@ class ClaudeCodeDeployTests(DeployCase):
         super().setUp()
         self.target = self.home / ".claude"
 
+    def test_repeated_backup_timestamp_preserves_both_file_versions(self):
+        self.target.mkdir()
+        worker = deploy.Deployer(deploy.TOOLS["claude-code"], self.target, profile="claude",
+                                 link=False, dry_run=False, hook=True, stamp="same-second")
+        source = self.target / "policy.md"
+        source.write_text("first version", encoding="utf-8")
+        worker._backup(source)
+        source.write_text("second version", encoding="utf-8")
+        worker._backup(source)
+        backups = sorted((self.target / ".deploy-backups").glob("policy.md.bak-*"))
+        self.assertEqual(len(backups), 2)
+        self.assertEqual({p.read_text(encoding="utf-8") for p in backups},
+                         {"first version", "second version"})
+
     def test_renders_instructions_with_imports_and_absolute_links(self):
         self.assertOk(self.deploy("claude-code", self.target))
         text = (self.target / "CLAUDE.md").read_text(encoding="utf-8")
@@ -173,9 +187,30 @@ class ClaudeCodeDeployTests(DeployCase):
         self.assertIn("queue hook NOT installed", result.stdout)
         self.assertEqual((self.target / "settings.json").read_text(encoding="utf-8"), "{ not json")
 
-    def test_no_hook_flag_skips_settings(self):
+    def test_no_hook_flag_still_disables_attribution_without_adding_hooks(self):
         self.assertOk(self.deploy("claude-code", self.target, "--no-hook"))
-        self.assertFalse((self.target / "settings.json").exists())
+        settings = json.loads((self.target / "settings.json").read_text(encoding="utf-8"))
+        self.assertEqual(settings, {"attribution": False})
+
+    def test_attribution_merge_preserves_unrelated_settings_and_is_immutable(self):
+        original = {"attribution": {"commit": "old", "pr": "old", "sessionUrl": True},
+                    "model": "keep", "permissions": {"deny": ["Read(.env)"]},
+                    "env": {"EXAMPLE_FLAG": "keep"}, "hooks": {"Stop": []}}
+        snapshot = json.loads(json.dumps(original))
+        hook = deploy.hook_command(self.home / "heavy.py")
+        session = deploy.session_hook_command(self.home / "worktrees.py")
+        merged = deploy.merge_settings(original, hook, session, None)
+        self.assertIs(merged["attribution"], False)
+        self.assertEqual(original, snapshot)
+        for key in ("model", "permissions", "env"):
+            self.assertEqual(merged[key], original[key])
+        self.assertEqual(merged["hooks"]["Stop"], [])
+        self.assertEqual(merged, deploy.merge_settings(merged, hook, session, None))
+
+    def test_disabled_hooks_preserve_existing_hooks_and_model(self):
+        original = {"model": "keep", "hooks": {"Stop": [{"hooks": []}]}}
+        merged = deploy.merge_settings(original, "queue", "worktrees", None, install_hooks=False)
+        self.assertEqual(merged, {**original, "attribution": False})
 
     def test_retired_team_skills_are_backed_up_and_removed(self):
         old = self.target / "skills" / "review-team"
