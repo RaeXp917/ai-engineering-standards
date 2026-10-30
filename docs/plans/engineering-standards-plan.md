@@ -1,7 +1,7 @@
 # Global engineering standards
 
-Status: implementation, deployment and runtime recommendation evaluation verified;
-final archive and publication in progress. Authorized scope: update the installed kit,
+Status: complete. Implementation, deployment, runtime recommendation evaluation,
+archive verification and private source publication passed. Authorized scope: update the installed kit,
 validate and deploy both coding CLIs, create a sanitized RAR backup, and publish
 the reproducible source in the user's own private GitHub repository.
 
@@ -77,3 +77,9 @@ the reproducible source in the user's own private GitHub repository.
   its generated messages were validated externally. This was a recommendation
   exercise, not proof that every future Git operation will comply. No real
   application history or production behavior was exercised.
+- Verified archive: `F:/Personal/AI-Engineering-Standards-2026-10-30-114811.rar`,
+  380,669 bytes, 152 files; RAR integrity passed and all extracted hashes matched.
+- The four implementation commits are published to the user's private
+  `RaeXp917/ai-engineering-standards` repository. No push went upstream. The final
+  reporting-only commit contains `docs/validation-report.md`, including exact
+  paths, inventory, checks, limitations and realistic example messages.
