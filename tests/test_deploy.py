@@ -40,19 +40,15 @@ class ClaudeCodeDeployTests(DeployCase):
         super().setUp()
         self.target = self.home / ".claude"
 
-    def test_repeated_backup_timestamp_preserves_both_file_versions(self):
+    def test_managed_file_replacement_creates_no_local_snapshots(self):
         self.target.mkdir()
         worker = deploy.Deployer(deploy.TOOLS["claude-code"], self.target, profile="claude",
-                                 link=False, dry_run=False, hook=True, stamp="same-second")
+                                 link=False, dry_run=False, hook=True)
         source = self.target / "policy.md"
         source.write_text("first version", encoding="utf-8")
-        worker._backup(source)
-        source.write_text("second version", encoding="utf-8")
-        worker._backup(source)
-        backups = sorted((self.target / ".deploy-backups").glob("policy.md.bak-*"))
-        self.assertEqual(len(backups), 2)
-        self.assertEqual({p.read_text(encoding="utf-8") for p in backups},
-                         {"first version", "second version"})
+        worker._write(source, "second version")
+        self.assertEqual(source.read_text(encoding="utf-8"), "second version")
+        self.assertFalse((self.target / ".deploy-backups").exists())
 
     def test_renders_instructions_with_imports_and_absolute_links(self):
         self.assertOk(self.deploy("claude-code", self.target))
@@ -83,7 +79,7 @@ class ClaudeCodeDeployTests(DeployCase):
             self.assertIn("model: claude-sonnet-5-5", text, role)
         self.assertFalse((self.target / "agents" / "lead.md").exists())
 
-    def test_retired_tier_agents_are_backed_up_and_removed(self):
+    def test_retired_tier_agents_are_removed_without_local_snapshots(self):
         agents = self.target / "agents"
         agents.mkdir(parents=True)
         for name in ("senior", "mid", "junior"):
@@ -92,7 +88,7 @@ class ClaudeCodeDeployTests(DeployCase):
         self.assertOk(self.deploy("claude-code", self.target))
         for name in ("senior", "mid", "junior"):
             self.assertFalse((agents / f"{name}.md").exists(), name)
-            self.assertTrue(list((self.target / ".deploy-backups").glob(f"{name}.md.bak-*")), name)
+        self.assertFalse((self.target / ".deploy-backups").exists())
         self.assertTrue((agents / "electron-pro.md").exists())
 
     def test_copies_core_dirs_skills_and_shared_scripts(self):
@@ -177,7 +173,7 @@ class ClaudeCodeDeployTests(DeployCase):
         ours = [e for e in pre if any(HOOK_MARKER in h["command"] for h in e["hooks"])]
         self.assertEqual(len(ours), 1)
         self.assertEqual(ours[0]["matcher"], "Bash|PowerShell")
-        self.assertTrue(list((self.target / ".deploy-backups").glob("settings.json.bak-*")))
+        self.assertFalse((self.target / ".deploy-backups").exists())
 
     def test_invalid_settings_json_is_left_untouched(self):
         self.target.mkdir(parents=True)
@@ -212,21 +208,21 @@ class ClaudeCodeDeployTests(DeployCase):
         merged = deploy.merge_settings(original, "queue", "worktrees", None, install_hooks=False)
         self.assertEqual(merged, {**original, "attribution": False})
 
-    def test_retired_team_skills_are_backed_up_and_removed(self):
+    def test_retired_team_skills_are_removed_without_local_snapshots(self):
         old = self.target / "skills" / "review-team"
         old.mkdir(parents=True)
         (old / "SKILL.md").write_text("old", encoding="utf-8")
         self.assertOk(self.deploy("claude-code", self.target))
         self.assertFalse(old.exists())
-        self.assertTrue(list((self.target / ".deploy-backups").glob("review-team.bak-*")))
+        self.assertFalse((self.target / ".deploy-backups").exists())
 
-    def test_retired_agent_orchestrator_is_backed_up_and_removed(self):
+    def test_retired_agent_orchestrator_is_removed_without_local_snapshots(self):
         old = self.target / "skills" / "agent-orchestrator"
         old.mkdir(parents=True)
         (old / "SKILL.md").write_text("old", encoding="utf-8")
         self.assertOk(self.deploy("claude-code", self.target))
         self.assertFalse(old.exists())
-        self.assertTrue(list((self.target / ".deploy-backups").glob("agent-orchestrator.bak-*")))
+        self.assertFalse((self.target / ".deploy-backups").exists())
 
     def test_user_installed_skills_survive(self):
         mine = self.target / "skills" / "my-skill"
@@ -299,7 +295,7 @@ class CodexDeployTests(DeployCase):
         self.assertTrue(Path(self._lock_dir()).is_dir())  # sandbox can't create it itself
         self.assertTrue(Path(self._memory_dir()).is_dir())
 
-    def test_existing_config_is_preserved_backed_up_and_idempotent(self):
+    def test_existing_config_is_preserved_without_snapshots_and_idempotent(self):
         self.target.mkdir()
         original = 'model = "m"\n\n[sandbox_workspace_write]\nnetwork_access = true\n'
         (self.target / "config.toml").write_text(original, encoding="utf-8")
@@ -308,8 +304,7 @@ class CodexDeployTests(DeployCase):
         self.assertEqual(config["model"], "m")
         self.assertTrue(config["sandbox_workspace_write"]["network_access"])
         self.assertEqual(self._sandbox_roots(), [self._lock_dir(), self._memory_dir()])
-        backups = list((self.target / ".deploy-backups").glob("config.toml.bak-*"))
-        self.assertEqual([b.read_text(encoding="utf-8") for b in backups], [original])
+        self.assertFalse((self.target / ".deploy-backups").exists())
         once = (self.target / "config.toml").read_text(encoding="utf-8")
         result = self.deploy("codex", self.target)
         self.assertOk(result)

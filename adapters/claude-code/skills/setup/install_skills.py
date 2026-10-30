@@ -10,9 +10,8 @@ Three install methods (`via` in the catalog):
   - "git" + kind="agent": fetches a single subagent .md file from `repo` and
     places it in ~/.claude/agents/<name>.md (Claude Code subagent, not a skill).
 
-Backups of anything overwritten go to ~/.claude/.skill-backups/ — never next
-to the skill itself (a sibling `<name>.bak-*` inside skills/ shows up as a
-phantom skill in Claude Code).
+Authorized updates replace only the selected skill/agent entry. Configuration
+recovery uses the private configuration repository, without local snapshots.
 
 Cross-platform: Windows, macOS, Linux. Driven by the /setup skill.
 
@@ -27,12 +26,10 @@ Usage:
 from __future__ import annotations
 
 import argparse
-import os
 import shutil
 import subprocess
 import sys
 import tempfile
-from datetime import datetime
 from pathlib import Path
 
 # Don't crash on legacy Windows consoles (cp1252). Output is ASCII anyway.
@@ -113,12 +110,7 @@ CATALOG: dict[str, dict] = {
         trust="MIT - safishamsi (self-updating)", group="Knowledge graph", default=True),
 }
 LICENSE_NAMES = ("LICENSE", "LICENSE.md", "LICENSE.txt")
-BACKUP_DIR = Path.home() / ".claude" / ".skill-backups"
 AGENTS_DIR = Path.home() / ".claude" / "agents"
-
-
-def _stamp() -> str:
-    return datetime.now().strftime("%Y%m%d-%H%M%S")
 
 
 def _run(cmd: list[str], cwd: str | None = None, quiet: bool = True) -> None:
@@ -131,12 +123,19 @@ def _git(args: list[str], cwd: str | None = None) -> None:
     _run(["git", *args], cwd=cwd)
 
 
-def _backup(dest: Path) -> None:
+def _clear_destination(dest: Path, root: Path) -> None:
+    """Clear one selected entry, never its containing skills/agents directory."""
     if dest.exists() or dest.is_symlink():
-        BACKUP_DIR.mkdir(parents=True, exist_ok=True)
-        bak = BACKUP_DIR / f"{dest.name}.bak-{_stamp()}"
-        shutil.move(os.fspath(dest), os.fspath(bak))
-        print(f"    backed up existing -> .skill-backups/{bak.name}")
+        if dest.name in ("", ".", "..") or dest.parent == dest:
+            raise ValueError(f"Refusing to replace a containing directory: {dest}")
+        checked = dest.parent.resolve() / dest.name
+        if checked.parent != root.resolve():
+            raise ValueError(f"Invalid selected destination: {dest}")
+        if dest.is_symlink() or not dest.is_dir():
+            dest.unlink()
+        else:
+            shutil.rmtree(checked)
+        print(f"    replaced selected entry: {dest.name}")
 
 
 def _source(meta: dict) -> str:
@@ -182,7 +181,7 @@ def install_git_item(name: str, meta: dict, target_dir: Path, dry: bool) -> bool
         if meta.get("bundle"):
             return _install_bundle(src, tmp, dest_root)
         dest = dest_root / (f"{name}.md" if is_agent else name)
-        _backup(dest)
+        _clear_destination(dest, dest_root)
         if src.is_dir():
             shutil.copytree(src, dest)
             # Preserve upstream license/attribution if present at the repo root.
@@ -211,7 +210,7 @@ def _install_bundle(src: Path, repo_root: Path, dest_root: Path) -> bool:
     lic = next((repo_root / n for n in LICENSE_NAMES if (repo_root / n).exists()), None)
     for child in skills:
         dest = dest_root / child.name
-        _backup(dest)
+        _clear_destination(dest, dest_root)
         shutil.copytree(child, dest)
         if lic:
             shutil.copy2(lic, dest / f"UPSTREAM-{lic.name}")

@@ -18,7 +18,7 @@ Role models and max_parallel come from profiles/<name>.toml, overridden by the
 user's ~/.agent-memory/settings.toml, overridden by --max-parallel. The scripts in
 core/bin/ (heavy queue, worktree cleanup) are shared by all harnesses at
 ~/.agent-workflows/bin/.
-Anything overwritten is backed up to <target>/.deploy-backups/ first.
+Managed configuration is replaced without local snapshots; recovery uses GitHub history.
 
 The user's personal memory (~/.agent-memory/, tool-neutral) is referenced from every
 harness's instructions. It is seeded once if missing and NEVER modified afterwards.
@@ -44,7 +44,6 @@ import shutil
 import sys
 import tomllib
 from dataclasses import dataclass
-from datetime import datetime
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent
@@ -68,11 +67,11 @@ MAX_PARALLEL_MARKER = "{{MAX_PARALLEL}}"
 DEFAULT_MAX_PARALLEL = 1
 # Roles that fall back to the profile's `specialist` model when they have no own entry.
 SPECIALIST_ROLES = ("reviewer", "security", "tester", "e2e", "ui-ux")
-# Tier agents replaced by executor/specialists/escalation; removed (backed up) from old deploys.
+# Tier agents replaced by executor/specialists/escalation; removed from old deploys.
 RETIRED_AGENTS = ("senior", "mid", "junior")
 # The Lead is the main session, not a subagent; it is loaded via the instructions file.
 MAIN_SESSION_ROLE = "lead"
-# Skills folded into protocols/task-types.md; removed (backed up) from old deploys.
+# Skills folded into protocols/task-types.md; removed from old deploys.
 RETIRED_SKILLS = ("agent-orchestrator", "analyze-team", "feature-team", "implement-team",
                   "refactor-team", "review-team", "security-team", "test-team")
 # Shared, harness-neutral home for the heavy queue (script + lock files).
@@ -128,10 +127,6 @@ TOOLS = {
     "opencode": Tool("opencode", Path.home() / ".config" / "opencode", "opencode", "AGENTS.md",
                      "opencode", inline_always_loaded=True, hook="plugin", home_depth=2),
 }
-
-
-def _stamp() -> str:
-    return datetime.now().strftime("%Y%m%d-%H%M%S")
 
 
 def load_profile(name: str) -> dict[str, str]:
@@ -365,7 +360,7 @@ def _append_to_inline_roots(text: str, root: str, roots: object) -> str | None:
 
 class Deployer:
     def __init__(self, tool: Tool, target: Path, *, profile: str, link: bool,
-                 dry_run: bool, hook: bool, stamp: str,
+                 dry_run: bool, hook: bool,
                  max_parallel: int | None = None) -> None:
         self.tool = tool
         self.target = target
@@ -374,7 +369,6 @@ class Deployer:
         self.link = link
         self.dry = dry_run
         self.hook = hook
-        self.stamp = stamp
         self.shared = tool.home(target) / SHARED_DIRNAME
         self.memory = tool.home(target) / MEMORY_DIRNAME
         self.steps = 0
@@ -383,24 +377,21 @@ class Deployer:
         print(("[dry-run] " if self.dry else "") + msg)
         self.steps += 1
 
-    def _backup(self, dest: Path) -> None:
-        """Move an existing dest out of the way before we write over it.
-
-        Backups live in <target>/.deploy-backups/, NOT next to dest: a sibling
-        `<skill>.bak-*` inside skills/ shows up as a phantom skill in Claude Code.
-        """
+    def _clear_destination(self, dest: Path) -> None:
+        """Replace only managed destinations; configuration recovery uses GitHub."""
         if dest.is_symlink() or dest.exists():
-            bak_dir = self.target / ".deploy-backups"
-            bak = bak_dir / f"{dest.name}.bak-{self.stamp}"
-            # Several deployments can share a second; never replace an earlier backup.
-            suffix = 0
-            while bak.exists() or bak.is_symlink():
-                suffix += 1
-                bak = bak_dir / f"{dest.name}.bak-{self.stamp}-{suffix}"
-            self.log(f"backup  {dest}  ->  .deploy-backups/{bak.name}")
+            # Resolve parents, but never follow a destination link into source or user data.
+            checked = dest.parent.resolve() / dest.name
+            roots = (self.target.resolve(), self.tool.skills_dir(self.target).resolve(),
+                     (self.shared / "bin").resolve())
+            if not any(root in checked.parents for root in roots):
+                raise ValueError(f"Refusing to replace a path outside managed directories: {dest}")
+            self.log(f"replace {dest}")
             if not self.dry:
-                bak_dir.mkdir(parents=True, exist_ok=True)
-                shutil.move(os.fspath(dest), os.fspath(bak))  # handles file/dir/symlink
+                if dest.is_symlink() or not dest.is_dir():
+                    dest.unlink()
+                else:
+                    shutil.rmtree(dest)
 
     def _place(self, src: Path, dest: Path) -> None:
         """Symlink or copy src -> dest. Caller has already cleared dest."""
@@ -423,8 +414,8 @@ class Deployer:
         self.log(f"copy    {src}  ->  {dest}")
 
     def _write(self, dest: Path, content: str) -> None:
-        """Back up dest, then write generated content (never symlinked)."""
-        self._backup(dest)
+        """Replace managed generated content without a local snapshot (never symlinked)."""
+        self._clear_destination(dest)
         if not self.dry:
             dest.parent.mkdir(parents=True, exist_ok=True)
             dest.write_text(content, encoding="utf-8")
@@ -433,9 +424,9 @@ class Deployer:
     def deploy_owned(self) -> None:
         for name in OWNED_DIRS:
             dest = self.target / name
-            self._backup(dest)
+            self._clear_destination(dest)
             self._place(CORE / name, dest)
-        self._backup(self.target / "README.md")
+        self._clear_destination(self.target / "README.md")
         self._place(REPO_ROOT / "README.md", self.target / "README.md")
 
     def deploy_instructions(self, max_parallel: int) -> None:
@@ -456,7 +447,7 @@ class Deployer:
             old = self.target / "agents" / f"{name}{self.tool.agent_ext}"
             if old.exists():
                 self.log(f"retire  agent {name} (replaced by executor/specialists/escalation)")
-                self._backup(old)
+                self._clear_destination(old)
 
     def load_user_settings(self) -> dict:
         """Read ~/.agent-memory/settings.toml; {} if missing or invalid (never fatal)."""
@@ -476,17 +467,17 @@ class Deployer:
         for src_dir in (s for s in sources if s.is_dir()):
             for child in sorted(src_dir.iterdir()):
                 dest = skills_dir / child.name
-                self._backup(dest)
+                self._clear_destination(dest)
                 self._place(child, dest)
         for name in RETIRED_SKILLS:
             if (skills_dir / name).exists():
                 self.log(f"retire  {name} (folded into protocols/task-types.md)")
-                self._backup(skills_dir / name)
+                self._clear_destination(skills_dir / name)
 
     def deploy_bin(self) -> None:
         for name in BIN_SCRIPTS:
             dest = self.shared / "bin" / name
-            self._backup(dest)
+            self._clear_destination(dest)
             self._place(CORE / "bin" / name, dest)
 
     def deploy_plugin(self) -> None:
@@ -509,10 +500,6 @@ class Deployer:
         if merged == settings:
             self.log(f"ok      {settings_path} (requested hooks, attribution and model already present)")
             return
-        if settings_path.exists() and not self.dry:
-            bak_dir = self.target / ".deploy-backups"
-            bak_dir.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(settings_path, bak_dir / f"settings.json.bak-{self.stamp}")
         self._write_settings(settings_path, merged)
 
     def deploy_memory(self) -> None:
@@ -559,10 +546,6 @@ class Deployer:
         if updated == text:
             self.log(f"ok      {config_path} (queue lock dir and memory dir already writable)")
             return
-        if config_path.exists() and not self.dry:
-            bak_dir = self.target / ".deploy-backups"
-            bak_dir.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(config_path, bak_dir / f"config.toml.bak-{self.stamp}")
         if not self.dry:
             config_path.parent.mkdir(parents=True, exist_ok=True)
             config_path.write_text(updated, encoding="utf-8")
@@ -644,7 +627,7 @@ def main() -> int:
         return 1
 
     Deployer(tool, target, profile=profile, link=args.link, dry_run=args.dry_run,
-             hook=not args.no_hook, stamp=_stamp(), max_parallel=args.max_parallel).run()
+             hook=not args.no_hook, max_parallel=args.max_parallel).run()
     return 0
 
 
