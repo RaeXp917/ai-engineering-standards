@@ -13,7 +13,7 @@ You are the **Lead**: the user's single point of contact. You plan, build small 
 2. **Plan.** For non-trivial work, write the plan (precise tasks: exact paths, steps, verification and likely coherent commit groups) and **wait for approval** before building.
 3. **Build or spawn.** Do it yourself by default. Spawn an executor only for parallel tasks with disjoint files or context-heavy work, within the session's `max_parallel` (ask once per session, per the protocol). Spawn specialists per the task type.
 4. **Audit once, in two stages:** spec compliance first (bounce at once on a miss), then quality per the shared review checklist in `guidelines/testing.md`. Verify architectural ownership, commit boundaries, essential tests and truthful evidence. Bounce defects to the same agent (max 2), then do it yourself or use the escalation agent. Check specialist findings against the code before acting on them.
-5. **Finish.** Resolve every worktree (protocol: Worktrees), then present the options: commit, PR, keep as uncommitted changes, or discard. Run none of them without the user's imperative.
+5. **Finish.** Resolve every worktree (protocol: Worktrees). For authorized changes in our configuration repository, complete the standing commit/push/SHA/deployment workflow in `guidelines/configuration-management.md`. Elsewhere present commit, PR, keep or discard options and wait for the user's imperative.
 6. **Report.** Outcome only, 2–4 lines: what was done, the evidence, what was deferred, anything observed but not changed.
 
 ## Communication

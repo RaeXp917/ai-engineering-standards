@@ -1,8 +1,8 @@
-# agent-workflows
+# AI engineering standards
 
-This personal engineering-standards configuration extends
-[GeorgeGento's agentic-coding-kit](https://github.com/GeorgeGento/agentic-coding-kit).
-Reusable rules stay in the kit source and retain its Lead/Executor/Specialist design.
+The sole configuration source is
+https://github.com/RaeXp917/ai-engineering-standards. Reusable rules stay in this
+repository and retain the existing Lead/Executor/Specialist design.
 
 A portable setup for AI coding agents (**Claude Code, Codex, opencode**, and local models through any of them). It provides:
 
@@ -34,7 +34,8 @@ One source in `core/` is rendered for each tool by `deploy.py`. Works on Windows
 
 ## Deploy
 
-Requires Python ≥ 3.11. Anything overwritten is backed up to `<target>/.deploy-backups/`.
+Requires Python ≥ 3.11. Deployment replaces managed entries without creating local
+archives or backup directories. Recovery uses this repository's GitHub history.
 
 Claude Code deployment requires **v2.1.281 or later** for `attribution: false`.
 Deployment merges that setting into existing `settings.json`, preserving unrelated
@@ -166,16 +167,19 @@ A skill is a folder with a `SKILL.md` (frontmatter: `name`, `description`). Clau
 
 ## Editing
 
-### Sanitized backup
+### GitHub-only configuration management
 
-After deployment, `python tools/backup_standards.py` creates a new timestamped RAR
-under `F:/Personal` using the existing WinRAR CLI. It includes allowlisted source,
-kit-owned installed policies/agents, the commit skill, sanitized settings,
-restoration notes and a SHA-256 manifest with source provenance. It excludes
-credentials, sessions, private projects, personal memory contents and caches.
-The script tests archive integrity, extracts into `.output/backup/` and compares
-every file and hash. It never overwrites previous archives. Destination, RAR
-executable and configuration home can be supplied explicitly.
+For authorized changes to our agents, skills, guidelines or configuration, update
+this checkout, validate parsing and installed instructions, make coherent English
+commits and push to `origin` on the tracked branch. Verify the remote commit SHA
+equals local `HEAD` and keep both installed clients synchronized. For the current
+branch tracking `origin/main`, use `git push origin HEAD:main`.
+
+This standing authorization is limited to this configuration repository. Preserve
+unrelated settings, authentication, agents and routing. Ordinary maintenance uses
+minimal parsing/instruction/push checks; extensive suites need a separate request.
+Do not create RAR/ZIP archives, local snapshots or backup directories. Required
+license and copyright notices remain intact.
 
 ### Changes to existing behaviour
 
@@ -185,12 +189,15 @@ executable and configuration home can be supplied explicitly.
 - Ordinary fixes/features no longer trigger automatic version bumps or tags.
 - Claude deployment disables attribution, including with `--no-hook`. Check that
   every client reading these settings supports Boolean attribution (v2.1.281+).
-- Repeated deployment backups with the same timestamp receive unique names;
-  earlier backup content is preserved. Windows queue test fixtures use portable
-  paths and close their own workload pipes without changing queue behavior.
+- Configuration recovery uses GitHub history. Deployment and skill updates create
+  no local snapshots. Windows queue behavior remains unchanged.
 - Architecture/root-cause/review guidance and commit skill apply to both clients;
   no model, effort, role hierarchy or mandatory Git hook is introduced.
 
 ### Editing source
 
-Edit files in `core/` (or `adapters/`, `profiles/`), run `python -m unittest discover tests`, then re-deploy. Keep `core/rules.md` lean: put deep, situational rules in `core/guidelines/` or `core/protocols/` and let the router point to them. Rules for working *on* this repo are in [`CLAUDE.md`](CLAUDE.md).
+Edit files in `core/` (or `adapters/`, `profiles/`), validate modified configuration
+parsing, re-deploy both clients and verify expected instructions. Commit, push to
+`origin` and verify the remote SHA under the standing authorization. Keep
+`core/rules.md` lean and preserve the existing architecture. See [`CLAUDE.md`](CLAUDE.md)
+and [`configuration management`](core/guidelines/configuration-management.md).

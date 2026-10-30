@@ -4,6 +4,13 @@ Read for git, commits, versioning, `.env`, deployment, and remote servers.
 
 ## Commit & push policy
 
+**Configuration-only standing authorization:** for authorized changes in
+https://github.com/RaeXp917/ai-engineering-standards, follow
+[configuration management](configuration-management.md). The Lead commits,
+pushes to `origin`, verifies the remote SHA and synchronizes installed clients
+without separate Git approval. Minimal parsing/instruction checks replace the
+full-suite gate for this scope. The general restrictions below apply elsewhere.
+
 - **Git authorization is scoped.** Implementing a task or preferring atomic commits never grants permission to stage, commit, push, merge, rebase, tag, or rewrite history. Without Git-write authorization, prepare the commit plan and messages only. Explicit commit authorization does not grant push authorization. Follow the user's imperative and the project's policy; never change Git identity or authentication.
 - **Agent worktrees are the one standing exception.** `agent/<task-slug>` branches and their worktrees, created by the Lead for a spawned agent, may be removed without asking once their changes are applied to the main checkout (uncommitted) and pass tests. Use `worktrees.py clean`: it removes only worktrees whose changes it verified are in the main checkout. Never remove other worktrees or touch other branches unasked. `worktrees.py list` shows leftovers.
 - When the user asks to commit, run the relevant full suite unless it already passed for the current content or the user explicitly skips it (see [testing](testing.md)). Inspect the staged diff for unrelated work, secrets, PII, generated artifacts and uploads.

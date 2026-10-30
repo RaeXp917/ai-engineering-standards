@@ -1,15 +1,15 @@
 # Engineering standards
 
-Reusable behavior is maintained in this kit's source, inherited by the existing
-Lead/Executor/Specialist roles and deployed for both coding clients. This extends
-[GeorgeGento's agent kit](https://github.com/GeorgeGento/agentic-coding-kit), starting
-from `e3bd7d86454b678ca36328232b40627097c8db48`. It does not replace the architecture.
+Reusable behavior is maintained only in
+https://github.com/RaeXp917/ai-engineering-standards, inherited by the existing
+Lead/Executor/Specialist roles and deployed for both coding clients.
 
 - [Git specification](../core/guidelines/git-and-versioning.md): English messages,
   functional module lines, optional established task references, atomic boundaries,
   safe staging, authorization and no unrequested AI attribution.
 - [Commit skill](../core/skills/engineering-git-commits/SKILL.md): scoped preparation
-  workflow plus a read-only grammar validator. No automatic Git writes or hooks.
+  workflow plus a read-only grammar validator. The Lead applies the standing
+  configuration commit/push authorization; the helper never writes Git state.
 - [Coding standards](../core/guidelines/coding-standards.md): architecture ownership,
   stack-appropriate boundaries, concurrency, nullability and persistence safety.
 - [Debugging](../core/guidelines/debugging.md): root-cause evidence and concise,
@@ -44,7 +44,10 @@ that an agent has independently passed every behavioral scenario.
 | Nontrivial change | Explain problem, approach, actual verification and limits | Validator requires body; quality reviewed by agent |
 | Multiple categories | Allowed only for an indivisible unit | Grammar allows allowed comma-separated categories; semantic review |
 
-Use `python -m unittest discover tests` through the machine's heavy-command queue.
+For ordinary maintenance of this configuration, use the minimal parsing,
+installed-instruction and push checks in
+[configuration management](../core/guidelines/configuration-management.md).
+When extensive tests are explicitly requested, use the machine's heavy-command queue.
 Deployment tests use throwaway homes and preserve settings, user skills, models,
 hooks and personal memory. Static source/install comparison proves file parity,
 not runtime behavioral parity. Record actual runtime results separately.
@@ -57,8 +60,8 @@ work and distinguished commit permission from push permission. Their 23 complete
 example messages passed external grammar validation. Codex's read-only child
 environment could not execute Python/rg, so its validator checks ran externally.
 These results establish sampled recommendation behavior, not universal compliance
-or real commit/push enforcement. See the final validation report for inventory,
-configuration preservation and archive evidence.
+or real commit/push enforcement. Current configuration maintenance follows the
+standing GitHub-only workflow; no local archive or snapshot is generated.
 
 ## Example messages
 

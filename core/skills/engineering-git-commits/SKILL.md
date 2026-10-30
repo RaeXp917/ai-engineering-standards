@@ -17,8 +17,11 @@ dependency-ordered list of coherent groups: purpose, paths or hunks, necessary
 tests, intermediate-state limits and complete intended message. Explain large
 indivisible groups; do not target a commit count. Keep essential tests with fixes.
 
-Without Git-write authorization, return the plan/messages only. Commit permission
-does not authorize push. Never silently absorb or unstage unrelated staged work.
+For our private configuration repository, apply the standing authorization in the
+global configuration-management guideline: an authorized configuration change
+includes coherent commits, an origin push, remote SHA verification and deployment.
+Outside that scope, without Git-write authorization, return the plan/messages
+only; commit permission does not authorize push. Never silently absorb or unstage unrelated staged work.
 For authorized staging, use explicit paths or reviewed patches and inspect the
 complete staged diff before committing. Follow the guideline's remaining checks.
 

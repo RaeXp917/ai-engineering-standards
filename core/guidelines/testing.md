@@ -2,6 +2,10 @@
 
 Read when writing code or tests, or verifying behavior. **Testing is part of "done", not an afterthought.**
 
+Ordinary maintenance of our private agent configuration uses the minimal checks
+in [configuration management](configuration-management.md), overriding the full-suite
+requirements below for that scope unless the user requests broader validation.
+
 ## Design for testability
 
 - **Everything should be testable.** Structure code so it can be tested without heroics: pure functions for logic, DI for swapping collaborators (see [angular-frontend](angular-frontend.md) / [backend-nodejs](backend-nodejs.md)), thin controllers with logic in services, formatting in pure helpers, no hidden global state, side effects pushed to the edges.

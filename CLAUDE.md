@@ -1,6 +1,12 @@
-# Working on agent-workflows
+# Working on AI engineering standards
 
 This repo is the **source** for global agent config. It is not itself a global config. Your global rules come from the deployed `~/.claude/CLAUDE.md`. This file only covers how to change the repo. Layout and deploy: [README.md](README.md).
+
+The only configuration repository is https://github.com/RaeXp917/ai-engineering-standards.
+Authorized configuration work includes coherent English commits, pushing to
+`origin`, remote SHA verification and deployment to both installed clients.
+Use minimal parsing/instruction checks, not extensive suites. Do not create local
+configuration archives, snapshots or backup directories. Retain required legal notices.
 
 - **Source of truth is `core/`.** Never hand-edit deployed copies (`~/.claude`, `~/.codex`, `~/.config/opencode`). Edit here, then redeploy.
 - **Keep `core/` harness-neutral.** No tool-specific syntax (`@imports`, tool names, `~/.claude` paths) in `core/`. Put it in `deploy.py` rendering or `adapters/<tool>/`. Refer to agents by role (`executor`, `escalation`, `reviewer|security|tester|e2e|ui-ux`), never by model name. Models live only in `profiles/`.
