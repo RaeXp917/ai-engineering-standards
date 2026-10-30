@@ -67,6 +67,9 @@ Shared facts for all three:
   - Local adaptation: a `[DEBUG-...]` log with lasting value may stay only after it
     is rewritten to the project's logger, tag and level (shared diagnostic logging
     standard), never in place of the regression test.
+  - Local adaptation: crash and failure fixes follow the shared error-handling and
+    resilience guideline (owning layer, no hiding broad catch, cancellation
+    preserved, no false success, regression test reproduces the failure).
 - **Compatibility:** the HITL template is a bash script. On Windows it needs Git Bash.
 - **Status:** Installed / Partially verified. Claude Code lists the skill (headless
   discovery check, 2026-10-30). Codex has the identical folder in `~/.agents/skills`;
@@ -94,7 +97,9 @@ Shared facts for all three:
   `DESIGN-IT-TWICE.md` sub-agents only on the user's request; deleting old tests
   (`DEEPENING.md`) needs explicit confirmation; the owning module logs an operation
   once, and domain code logs through an injected port (shared diagnostic logging
-  standard). Upstream files are otherwise unchanged.
+  standard); error modes are part of the interface, framework exceptions are mapped at
+  the adapter seam and cancellation keeps propagating (shared error-handling and
+  resilience guideline). Upstream files are otherwise unchanged.
 - **Compatibility:** examples are TypeScript. The principles are language-neutral.
 - **Status:** Installed / Partially verified. Claude Code lists the skill (headless
   discovery check, 2026-10-30). Codex has the identical folder in `~/.agents/skills`;
@@ -132,6 +137,10 @@ Shared facts for all three:
     user-facing text and UI color literals (shared Kotlin/Android guideline).
   - The Standards pass also checks diagnostic logging: observable workflows and
     safe, useful, non-noisy logs (shared diagnostic logging standard).
+  - The Standards pass also checks failure handling: swallowed or unhandled
+    exceptions, broken cancellation, incorrect supervision, missing error states,
+    unsafe retries, data-integrity risks and misleading success states (shared
+    error-handling and resilience guideline).
 - **Compatibility:** none beyond the adaptations.
 - **Status:** Installed / Partially verified. Claude Code lists the skill (headless
   discovery check, 2026-10-30). Codex has the identical folder in `~/.agents/skills`;

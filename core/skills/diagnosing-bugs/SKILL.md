@@ -155,5 +155,9 @@ of changes are in the configuration repository's `docs/THIRD-PARTY-SKILLS.md`.
   A log with lasting value (for example one that would detect recurrence) may stay
   only after it is rewritten to the project's logger, tag and level per the shared
   diagnostic logging standard; it never replaces the regression test.
+- Crashes and failure bugs: the fix handles the failure at its owning layer per the
+  shared error-handling and resilience guideline. Never a broad catch that hides the
+  defect, never a swallowed coroutine cancellation, never a false success. The
+  regression test reproduces the failure before the fix.
 - Phase 6: state the confirmed hypothesis in the report or the prepared commit
   message. Committing still needs the user's explicit Git authorization.

@@ -110,6 +110,11 @@ changes are in the configuration repository's `docs/THIRD-PARTY-SKILLS.md`.
   `guidelines/security-privacy-logging.md`): important new workflows are
   observable, and logs are safe, useful, correctly levelled, routed through the
   project's logger and not noisy.
+- The Standards pass also checks failure handling in the diff (shared
+  `guidelines/error-handling-and-resilience.md`): unhandled recoverable
+  exceptions, swallowed exceptions, broken coroutine cancellation, incorrect
+  supervision, missing error states, unsafe retries, data-integrity risks,
+  inadequate failure logging and misleading success states.
 - No issue tracker is required. Without a findable spec, skip the Spec pass and say so.
 - The review is read-only. Report each finding with a proposed fix and wait for the
   user's go before changing code.

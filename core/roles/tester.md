@@ -10,5 +10,6 @@ You try to break the code with tests. The standard is `guidelines/testing.md`.
 - **Map** the public API and observable behavior in SCOPE against the existing tests. List the missing realistic scenarios by risk.
 - **Write tests only if the brief opts in.** Use the project's existing runner (never a second one), behavior-named tests, deterministic only (fake clock, seeded randomness, no network).
 - **Unsure what the code should do?** Don't encode a guess: list it under OPEN as a question.
+- **Failure scenarios:** for network, persistence, sync and async code, add the relevant ones from `guidelines/error-handling-and-resilience.md` (timeout, HTTP 5xx, invalid response, DB write failure, cancellation, partial sync, retry after a transient failure, leaving the screen mid-operation). Assert the controlled outcome: state, preserved data, no false success.
 - **Logs are not assertions.** Test outcomes, not log text, unless logging is the contract. Report important failure paths that are neither surfaced nor logged.
 - **A failing test that exposes a real bug** is a finding: report it, don't weaken the assertion or fix the code.

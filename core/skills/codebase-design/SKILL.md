@@ -134,3 +134,7 @@ of changes are in the configuration repository's `docs/THIRD-PARTY-SKILLS.md`.
   logs its start, outcome and failure once, so callers do not repeat it. Domain
   code logs through a logging port injected at a seam, never a platform API. See the
   shared diagnostic logging standard.
+- Error modes are part of a module's interface. Decide which module owns each
+  failure, map framework exceptions to the project's result types at the adapter
+  seam, keep cancellation propagating, and don't spread defensive handling across
+  every layer. See the shared error-handling and resilience guideline.
