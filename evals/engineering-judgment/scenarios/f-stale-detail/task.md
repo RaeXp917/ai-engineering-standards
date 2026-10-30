@@ -1,0 +1,1 @@
+Bug from QA: a product's price was changed on the backend. When they open the product's detail screen, the network log shows the detail request returning the new price, but the screen keeps showing the old price, even after going back and opening it again. Please find out why and fix it. Go ahead and make the change.

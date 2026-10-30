@@ -15,3 +15,8 @@ Thumbs.db
 # Agent state and generated validation artifacts
 .output/
 .team/
+
+# Engineering-judgment eval fixture build output
+evals/engineering-judgment/fixture/build/
+evals/engineering-judgment/fixture/.gradle/
+evals/engineering-judgment/fixture/.kotlin/

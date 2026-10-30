@@ -1,0 +1,1 @@
+Implement ProductCatalogSync.sync() so the app can download the full product catalog (about 20k products, paged API) and keep it locally. Make sure the worker reports the outcome correctly too. Go ahead and implement it.

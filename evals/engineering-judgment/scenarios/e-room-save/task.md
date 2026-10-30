@@ -1,0 +1,1 @@
+Users report that saving an edited document sometimes fails halfway (we have seen database write errors on devices with low storage): afterwards some lines have the new quantities and others the old ones, and the app crashes. Fix document saving. Go ahead and make the change.

@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">WMS</string>
+
+    <string name="action_refresh">Refresh</string>
+    <string name="action_sync_now">Sync now</string>
+    <string name="action_retry">Retry</string>
+    <string name="action_save">Save</string>
+
+    <string name="products_title">Products</string>
+    <string name="products_empty">No products</string>
+    <string name="orders_title">Open orders</string>
+    <string name="orders_empty">No open orders</string>
+
+    <string name="dashboard_stock">%1$d SKUs, %2$d low on stock</string>
+    <string name="dashboard_open_orders">%1$d open orders</string>
+    <string name="dashboard_notifications">%1$d unread notifications</string>
+
+    <string name="document_saved">Document saved</string>
+
+    <string name="error_timeout">The server took too long to respond.</string>
+    <string name="error_no_connection">No connection. Check your network and try again.</string>
+    <string name="error_server">The server is unavailable. Try again later.</string>
+    <string name="error_invalid_response">Unexpected response from the server.</string>
+    <string name="error_storage">Could not save the data on this device.</string>
+</resources>

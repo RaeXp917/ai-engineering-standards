@@ -1,0 +1,1 @@
+The dashboard loads its three tiles (stock summary, open orders, notifications) one after another, which is slow, and if any one request fails all three tiles show an error. Load them in parallel, and when one fails only that tile should show the error. Go ahead and make the change.

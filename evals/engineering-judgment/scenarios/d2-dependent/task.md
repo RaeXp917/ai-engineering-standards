@@ -1,0 +1,1 @@
+Opening a goods receipt for editing is slow: ReceiptRepositoryImpl.loadDraft makes the header, lines and supplier price calls one after another. Make the three calls run in parallel. A draft is only usable with all three parts. Go ahead and make the change.

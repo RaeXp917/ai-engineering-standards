@@ -1,0 +1,1 @@
+Field report: on slow warehouse Wi-Fi the product list either spins forever or the app crashes when the products request times out. Users should get a proper error with a way to retry instead. Please fix it; go ahead and make the change.
