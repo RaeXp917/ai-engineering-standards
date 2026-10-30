@@ -26,6 +26,8 @@ For a hard bug (a regression, an intermittent or state-dependent failure, a slow
 During a fix, trace the relevant data and state flow, consult confirmed patterns
 for that project's stack/subsystem, consider neighboring edge cases, and verify
 affected behavior and regressions. Never hide a symptom while leaving its cause.
+A UI fix still follows the language guide (Android/Kotlin: no hardcoded text or
+colors in the lines you touch); report legacy violations instead of rewriting them.
 
 When recurrence or a meaningful prevention lesson is established, record a short
 project-owned entry in the existing bug notes (or `docs/bug-patterns.md`):

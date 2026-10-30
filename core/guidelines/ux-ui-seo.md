@@ -75,7 +75,7 @@ Generic output ("AI slop": purple gradients, default Inter, centered card grids,
 
 ## Internationalization
 
-- **No hardcoded single-language UI strings** — not in templates, tooltips, placeholders, defaults (`'No data'`), or aria labels. Every user-visible string goes through the project's translation layer with a catalog key. Applies even when the app ships one language today.
+- **No hardcoded single-language UI strings** — not in templates, tooltips, placeholders, defaults (`'No data'`), or aria labels. Every user-visible string goes through the project's translation layer with a catalog key. Applies even when the app ships one language today. Android/Kotlin: string resources and theme colors per [kotlin-android](languages/kotlin-android.md).
 - **Shared UI kits don't own i18n**: they take already-translated strings as inputs (`emptyMessage`, `placeholder`) instead of depending on one app's translation setup.
 - **Scope catalogs by consumer**: strings used by one app/tenant stay in that app; only genuinely shared strings go in a shared catalog.
 - Data-driven labels from the API stay as multilingual fields and are resolved per the current language.

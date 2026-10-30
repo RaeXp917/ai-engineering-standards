@@ -5,6 +5,7 @@ Language-specific rules. Language-agnostic rules stay in [coding-standards](../c
 | Editing… | Read |
 | --- | --- |
 | JavaScript / TypeScript (`.js`, `.mjs`, `.cjs`, `.ts`, `.tsx`) | [javascript-typescript.md](javascript-typescript.md) |
+| Kotlin / Android (`.kt`, `.kts`, Android `res/` XML) | [kotlin-android.md](kotlin-android.md) |
 | Rust (`.rs`) | [rust.md](rust.md) |
 
 Adding a language: create `<language>.md` here and add a row. No `rules.md` change needed.
