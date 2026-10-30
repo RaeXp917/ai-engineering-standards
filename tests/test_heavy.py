@@ -180,7 +180,7 @@ class RunTests(unittest.TestCase):
         code = "import os,signal,time,json;from pathlib import Path;"
         if ignore_term and os.name != "nt":
             code += "signal.signal(signal.SIGTERM, signal.SIG_IGN);"
-        code += (f"Path({str(marker)!r}).write_text(json.dumps({{'pid':os.getpid()}}));"
+        code += (f"Path({marker.as_posix()!r}).write_text(json.dumps({{'pid':os.getpid()}}));"
                  f"time.sleep({LOCKED_SLOT_COMMAND_SECONDS})")
         # Keep a shell ancestor: cancellation must clean the grandchild too.
         holder = self._spawn(self._python_command(code) + "; wait")
@@ -261,10 +261,14 @@ class RunTests(unittest.TestCase):
     def test_killed_waiter_does_not_launch_command_later(self):
         holder = self._hold_slot()
         marker = Path(self.dir, "unexpected.json")
-        waiter = self._spawn(self._python_command(f"from pathlib import Path;Path({str(marker)!r}).touch()"))
+        waiter = self._spawn(self._python_command(f"from pathlib import Path;Path({marker.as_posix()!r}).touch()"))
         self.assertIn("waiting for a slot", waiter.stderr.readline())
         waiter.kill()
         waiter.communicate(timeout=RUN_TIMEOUT)
+        if os.name == "nt":
+            # Windows has no workload supervisor; the fixture must close inherited pipes.
+            os.kill(self.worker_pids[-1], signal.SIGTERM)
+            self._wait_dead(self.worker_pids[-1])
         holder.kill()
         holder.communicate(timeout=RUN_TIMEOUT)
         following = self._spawn("exit 0")
