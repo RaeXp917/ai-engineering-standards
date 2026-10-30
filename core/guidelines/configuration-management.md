@@ -3,9 +3,17 @@
 The sole source of truth for our agents, shared skills, guidelines and client
 configuration is https://github.com/RaeXp917/ai-engineering-standards. Use its local
 checkout and keep its only remote, `origin`, pointed at this private repository.
-Do not reference or track other configuration repositories in instructions,
-generated documentation, reports or workflows. Preserve required license and
-copyright notices.
+Preserve required license and copyright notices.
+
+## Upstream fork base
+
+This repository is a fork of https://github.com/GeorgeGento/agentic-coding-kit.
+The README's **Upstream** section records the upstream commit we last forked or
+synced from (full SHA and commit message). Always keep it current: when upstream
+changes are merged in, update that section to the new upstream commit in the same
+change. To see what upstream changed since then, compare upstream `main` against
+the recorded SHA. Do not add upstream as a deploy source; `origin` stays the only
+source of truth.
 
 When the user authorizes a configuration change, the Lead has standing permission
 to complete its Git and deployment workflow without another commit/push prompt:

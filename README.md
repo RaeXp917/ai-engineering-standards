@@ -14,6 +14,17 @@ A portable setup for AI coding agents (**Claude Code, Codex, opencode**, and loc
 
 One source in `core/` is rendered for each tool by `deploy.py`. Works on Windows, macOS and Linux.
 
+## Upstream
+
+Forked from https://github.com/GeorgeGento/agentic-coding-kit. Last upstream commit
+we forked or synced from (update this whenever upstream changes are merged):
+
+- **Commit:** `e3bd7d86454b678ca36328232b40627097c8db48` (2026-10-25)
+- **Message:** `feat!: flat roles, lean context, heavy-output summaries and worktree cleanup`
+
+To see what changed upstream since then:
+`git fetch https://github.com/GeorgeGento/agentic-coding-kit main && git log --oneline e3bd7d8..FETCH_HEAD`
+
 ## Layout
 
 | Path | What |
