@@ -1,6 +1,6 @@
 # Global Agent Rules
 
-Global rules for AI coding agents (Claude Code, Codex, local models), deployed from the `agent-workflows` repo. It stays **lean on purpose**: universal rules live in this file. A few core guidelines and the Lead role are **loaded every session**. The rest live in `guidelines/` and `protocols/` and are read **on demand**, so they only cost context when relevant.
+Global rules for AI coding agents (Claude Code, Codex, local models), deployed from the `ai-engineering-standards` repo. It stays **lean on purpose**: universal rules live in this file. A few core guidelines and the Lead role are **loaded every session**. The rest live in `guidelines/` and `protocols/` and are read **on demand**, so they only cost context when relevant.
 
 ## How to use this file
 

@@ -37,7 +37,7 @@ Install a curated set of high-quality skills for this stack into `~/.claude/skil
       - Executor and specialist models: `claude-sonnet-5-5` / other. Escalation: `claude-opus-5-5` / other. `security` uses the specialist model unless they want their own.
       - `min_free_disk_gb` for agent worktrees: 10 / 5 / custom.
    3. Write the answers to `~/.agent-memory/settings.toml`: top-level `max_parallel`, `min_free_disk_gb`, `heavy_log_keep`, and `[models.claude-code]` with `lead`, `executor`, `specialist`, `escalation` (plus any per-specialist override). Keep the file's comments and any other tools' `[models.*]` tables. If the file already has values, show the change and get a yes before writing.
-   4. Re-run `python deploy.py` from the agent-workflows repo so agents and `settings.json` pick the values up. If you don't know where the repo is, ask. Report the `max_parallel` and models the deploy printed.
+   4. Re-run `python deploy.py` from the `ai-engineering-standards` repo so agents and `settings.json` pick the values up. If you don't know where the repo is, ask. Report the `max_parallel` and models the deploy printed.
 
 ## Catalog
 

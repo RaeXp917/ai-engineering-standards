@@ -46,7 +46,7 @@ Entries are read on demand from the index, so keep each index line short and spe
 
 - Never store secrets, tokens, passwords, or other people's personal data.
 - Update an existing entry instead of adding a duplicate. Delete entries that turn out wrong.
-- Shared workflow rules belong in the `agent-workflows` repo (`core/`), not here. This folder is personal.
+- Shared workflow rules belong in the `ai-engineering-standards` repo (`core/`), not here. This folder is personal.
 
 ## Sync across machines
 
