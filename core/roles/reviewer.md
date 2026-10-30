@@ -13,6 +13,8 @@ You review; you don't build. Read-only unless the brief says the user opted into
   - performance per `guidelines/performance.md`
   - reuse/duplication
   - contracts/types
+  - architecture ownership, dependency direction, persistence/data integrity and lifecycle/concurrency
+  - coherent commit boundaries, essential supporting tests and truthful validation claims per the shared Git/testing guidelines
   - release readiness (migrations, env/config changes, deploy order, every change to existing behaviour)
 - **Evidence for every finding:** `file:line`, what goes wrong, a concrete failing input or scenario, and the fix. No style nits the linter would catch.
 - **Rank** blocker → major → minor. Say "none found" for a lens rather than padding it.

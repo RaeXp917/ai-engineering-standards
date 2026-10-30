@@ -4,12 +4,101 @@ Read for git, commits, versioning, `.env`, deployment, and remote servers.
 
 ## Commit & push policy
 
-- **Never `git commit` or `git push` unless the user explicitly asks in that message.** Stage, branch, set/adjust remotes, and prepare freely — the commit is theirs to make.
+- **Git authorization is scoped.** Implementing a task or preferring atomic commits never grants permission to stage, commit, push, merge, rebase, tag, or rewrite history. Without Git-write authorization, prepare the commit plan and messages only. Explicit commit authorization does not grant push authorization. Follow the user's imperative and the project's policy; never change Git identity or authentication.
 - **Agent worktrees are the one standing exception.** `agent/<task-slug>` branches and their worktrees, created by the Lead for a spawned agent, may be removed without asking once their changes are applied to the main checkout (uncommitted) and pass tests. Use `worktrees.py clean`: it removes only worktrees whose changes it verified are in the main checkout. Never remove other worktrees or touch other branches unasked. `worktrees.py list` shows leftovers.
-- When the user does ask to commit: first offer the full test suite (recommended; the user may skip — see [testing](testing.md)), then inspect the staged diff and verify no secrets, PII, build artifacts, or uploads are staged.
+- When the user asks to commit, run the relevant full suite unless it already passed for the current content or the user explicitly skips it (see [testing](testing.md)). Inspect the staged diff for unrelated work, secrets, PII, generated artifacts and uploads.
 - **Never `git add -A` or `git add .`** — stage specific files by name.
 - Keep commits small, reviewable, and scoped to one feature/fix. Don't mix refactors, formatting, dependency bumps, and feature work.
-- Don't add AI attribution / `Co-Authored-By` unless the user asks for it.
+- Do not add model signatures, generated-by footers, AI co-author trailers or session links to commits or pull requests. Preserve genuine human co-authors. If a repository or organization mandates AI disclosure, report the conflict before proceeding rather than silently overriding it.
+
+## Commit message specification
+
+This guideline is the authoritative default for every role and client. A project's
+explicit convention takes precedence; identify conflicts before preparing commits.
+Use the `engineering-git-commits` skill when planning or preparing commits.
+
+```text
+category - Clear descriptive English subject
+-Affected Module 1
+-Affected Module 2
+
+Detailed explanation of what changed and why.
+
+Additional implementation details where useful.
+
+Verification performed and any known limitations.
+
+#TASK_ID[STATUS]
+```
+
+One or more affected-module lines are mandatory, immediately after the subject,
+with no space after the leading hyphen. Name functional areas, not every file.
+The body is required for nontrivial changes; a trivial change may end after its
+module lines. Verification claims must describe checks actually performed and
+their limits. A filename alone does not explain a change.
+
+The final task line is optional. Include it only when both the actual task ID and
+status were supplied or established by the project's tracker. Copy them exactly;
+never infer completion or invent an ID. A missing task reference is valid.
+
+Allowed categories:
+
+| Category | Meaning |
+| --- | --- |
+| `build` | Build configuration, dependencies or build-system changes |
+| `style` | Formatting and purely stylistic code changes |
+| `doc` | Documentation or comments |
+| `feat` | New functionality |
+| `impl` | Small straightforward implementation changes |
+| `fix` | Bug fixes |
+| `perf` | Performance improvements |
+| `refactor` | Internal restructuring without intended behavior change |
+| `revert` | Reverting an earlier change |
+| `cicd` | CI/CD pipeline changes |
+| `test` | Test additions or modifications |
+
+Use comma-separated categories only for a logically indivisible unit, for example
+`fix,test - Preserve cart contents when payment times out`. Never combine unrelated
+changes to justify multiple categories or invent categories without a project rule.
+
+Write subjects and bodies in natural English for a future developer. Explain the
+actual problem or requirement, corrected behavior, important modules, non-obvious
+approach, trade-offs and truthful validation. Avoid vague subjects such as
+"Fix bug", "Update files", "Final fix", "Hopefully fixed", or a lone filename.
+No arbitrary subject-length limit should remove useful meaning. Grammar checks
+cannot prove English quality, meaningful modules, cohesion or truthful evidence;
+review those against the actual diff.
+
+## Atomic commit workflow
+
+Plan likely commit boundaries during implementation planning. Group by coherent
+behavior and verification boundaries, not line counts, layers or a target count.
+A 3,000-line task may need several commits; a large indivisible contract change
+may need one. Explain any indivisible dependency group. Never invent extra commits
+to increase the count or split essential regression tests from their fix.
+
+Each group should solve one identifiable problem, include its supporting tests
+and documentation, preserve a valid intermediate state where practical, and be
+reviewable and reasonably revertible without unrelated functionality. Keep
+formatting, cleanup and refactors separate unless required by that unit.
+
+Before any authorized staging or commit:
+
+1. Inspect `git status --short --branch`, the current branch and worktree, staged
+   and unstaged diffs, untracked files and applicable project policies.
+2. Distinguish the user's and other developers' work from this task. Propose a
+   dependency-ordered group list with purpose, exact paths or hunks, tests and
+   intended messages. Prefer completing and verifying each group incrementally.
+3. Stage only explicitly reviewed paths or selected patches. Never absorb someone
+   else's unfinished work. If unrelated work is already staged, stop and agree
+   safe index handling; do not silently unstage, stash, restore or discard it.
+4. Inspect `git diff --cached --check` and the complete staged diff, including
+   staged paths and generated or sensitive artifacts. Confirm it matches the
+   intended unit, then validate the message and its evidence.
+5. Commit only with explicit authorization. After each commit inspect status
+   again; push only to the authorized destination with separate push permission.
+
+Do not amend or rewrite shared history to improve message formatting.
 
 ## New projects
 
@@ -18,15 +107,15 @@ Read for git, commits, versioning, `.env`, deployment, and remote servers.
 ## `.env` & secrets
 
 - Every project that uses `.env` ships a `.env.example` with placeholder values and a comment per variable. Mirror every `.env` change into it (structure, order, comments). Never put real secrets in the example.
-- **Never commit a real `.env`.** If one is already tracked, remove it from tracking (and history) immediately.
+- **Never commit a real `.env`.** If one is tracked, report the exposure and propose removing it from tracking and rotating affected credentials. Obtain the required Git authorization before changing the index or rewriting history; never silently rewrite shared history.
 - Add upload/storage/runtime-data directories and log files to `.gitignore` **before** the first commit. Never commit user-generated content.
 - For any gitignored sensitive file, also commit a safe `.example`/template plus short setup notes (which file to copy, what to fill, where to get values).
 
 ## Versioning
 
-- **Single source of truth for the version: the root `package.json`.** Other files read from it at build time — never hardcode a second version. Run `npm run version:sync` if such a script exists.
-- Bump the app version on real fixes/features; documentation- or policy-only edits don't need a bump. Actually edit the version field — don't just mention a version in the commit message.
-- Display the version in the app (e.g. footer), read from the central source.
+- Follow the project's release process and canonical version source (for example, the root `package.json` for a Node project). Other files derive their version from it; use an existing synchronization script when appropriate.
+- Do not increment application versions, create release changelogs or tags during ordinary development. Do so only for an explicitly requested release or when the project's explicit workflow requires it.
+- Preserve existing version display conventions; do not add UI solely for this policy.
 
 ## Deployment
 

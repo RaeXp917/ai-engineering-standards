@@ -11,3 +11,7 @@ graphify-out/
 # OS cruft
 .DS_Store
 Thumbs.db
+
+# Agent state and generated validation artifacts
+.output/
+.team/

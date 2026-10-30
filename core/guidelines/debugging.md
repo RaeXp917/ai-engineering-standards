@@ -18,3 +18,27 @@ Read when a test fails, a bug is reported, or behavior surprises you. **Find the
 - Never weaken an assertion, add a retry, or catch-and-ignore to make a test pass.
 - Flaky? Re-run the single test once to confirm the flake, then find the nondeterminism (time, order, shared state, network, waiting on timers instead of conditions).
 - Remove temporary logs and assertions before reporting.
+
+## Recurring defect knowledge
+
+During a fix, trace the relevant data and state flow, consult confirmed patterns
+for that project's stack/subsystem, consider neighboring edge cases, and verify
+affected behavior and regressions. Never hide a symptom while leaving its cause.
+
+When recurrence or a meaningful prevention lesson is established, record a short
+project-owned entry in the existing bug notes (or `docs/bug-patterns.md`):
+
+```text
+Symptom: observable failure and triggering conditions
+Root Cause: evidenced origin in data, state or responsibility flow
+Prevention: concrete rule or guard against recurrence
+Where to Verify: affected code, regression tests and relevant runtime checks
+Evidence: reproduction or test reference; remaining limitations
+Classification: confirmed-recurring | preventative | suspected
+```
+
+A confirmed recurring pattern needs evidence of recurrence. Label a single-case
+lesson as preventative and an unverified cause as suspected. Promote neither to
+confirmed knowledge by assumption. Keep entries concise, deduplicate existing
+lessons and load only relevant ones. Domain-specific examples are not universal
+rules and must not be copied into unrelated projects.

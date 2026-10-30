@@ -39,9 +39,23 @@ Many unit, fewer integration, fewest E2E.
 - Run the suite before pushing; never push failing tests (see [git-and-versioning](git-and-versioning.md)).
 - **Run narrow while iterating.** Only the specs/package you touched, with a path filter and low worker count (e.g. jest `--maxWorkers=1`). In a monorepo, build/typecheck only the affected project(s) — never `run-many --all` or every package's suite in one command. Run the full suite **once**, at the end of the task.
 - **Two gate levels, both scripted.** A *partial gate* checks one task's slice: lint, type-check and tests for the touched package/files (plus touched e2e/UI specs). Agents and the Lead run it. The *full gate* (build + lint + every suite over the whole tree) runs once, when all work is marked ready. Both are committed scripts in the project (e.g. a scope argument for the partial gate) that write to `.output/`, not ad-hoc commands. Dedupe steps (if `npm test` already runs e2e, don't add a separate e2e step), skip browser/UI suites when the diff touches no UI paths, and abort if required ports are busy instead of killing a server. When a browser test fails, re-run just that test once to tell a flake from a real failure, and report flakes.
-- **Full suite before commit (user may skip).** When the user asks to commit, first prompt them (structured question if the harness has one): run the full suite now (recommended) or skip. If skipped, say so in the commit report.
+- **Full suite before commit (user may skip).** Run the relevant full suite before an authorized commit unless it already passed for the current content or the user explicitly skips it. Do not rerun unchanged checks solely for a commit. If skipped, report that truthfully.
 - **Baseline before blaming.** When a suite fails, check whether the failure already exists on HEAD (clean checkout via `git worktree add <tmp> HEAD`, never `git stash`) and report which failures pre-exist. Pre-existing failures say nothing about your change.
 - Match the project's existing test framework — don't introduce a second one.
+
+## Review and evidence
+
+Review every meaningful change for requirements, architecture, regressions,
+error/edge cases, security, persistence/data integrity, concurrency/lifecycle,
+performance and relevant test coverage. Use existing specialists when justified;
+without delegation the Lead performs these lenses. Do not spawn agents solely
+to satisfy a checklist.
+
+Report validation levels separately: static inspection, compilation, build,
+automated tests, integration tests, emulator/simulator, real device and production.
+Only claim levels actually performed. Compilation does not prove runtime behavior;
+matching policy files does not prove equivalent agent behavior. Commit bodies
+carry the same truthful evidence and known limitations as the final report.
 
 ## Stack tooling
 

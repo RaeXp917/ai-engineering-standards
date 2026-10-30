@@ -12,6 +12,36 @@ General, language-agnostic standards for writing and editing code. Read this bef
 - **Errors at boundaries only.** Validate and handle errors where untrusted data enters (API edges, I/O, user input). Don't wrap internal calls in defensive `try/catch` "just in case".
 - **Shared packages hold only what is shared.** A symbol goes in a shared/common package only when 2+ consumers use it; single-consumer types and constants stay local to that package.
 
+## Architecture and ownership
+
+Correct ownership matters more than the number of files or abstractions. Before
+editing, understand the established architecture, responsibility boundaries, data
+and state flow, dependencies, persistence contracts, error handling, public
+interfaces and tests. Identify the owner of the changed behavior first.
+
+Extend a suitable existing abstraction before adding another implementation.
+Create a file or layer only for a distinct responsibility. Keep persistence and
+networking out of screens, components, controllers or ViewModels when the project
+assigns those concerns elsewhere. Preserve dependency direction and business
+behavior; a small fix is not authorization to redesign the application.
+
+Adapt to the stack. For Android projects already using MVVM/Clean, respect
+`Presentation → Domain ← Data`. Other projects follow their own component/service,
+application/domain/infrastructure, widget/state/data or library boundaries.
+Never impose one project's architecture on another.
+
+After editing, review imports, dependencies, data flow, error boundaries, state
+updates and affected interfaces. Handle nullability explicitly at trust boundaries;
+do not hide missing required data with arbitrary defaults. Respect structured
+concurrency, cancellation and lifecycle ownership; release listeners, resources
+and work when their owner ends. Preserve persistence compatibility and migration
+safety without wiping real user state.
+
+Follow existing dependency, naming, formatting and documentation conventions.
+Apply the language-specific guide and security/performance/test guidelines when
+relevant. Do not install extra tools or dependencies without demonstrated need and
+authorization. Release/version actions follow the existing Git guideline.
+
 ## Naming & clarity
 
 - **Meaningful, self-documenting names.** A good identifier beats a comment.
