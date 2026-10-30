@@ -123,6 +123,8 @@ Shared facts for all three:
     steps 1, 2 and 4 and the `description` changed to match.
   - Added `## Local adaptation`: read-only, findings with proposed fixes, project
     rules win.
+  - The Standards pass always checks new or modified UI code for hardcoded
+    user-facing text and UI color literals (shared Kotlin/Android guideline).
 - **Compatibility:** none beyond the adaptations.
 - **Status:** Installed / Partially verified. Claude Code lists the skill (headless
   discovery check, 2026-10-30). Codex has the identical folder in `~/.agents/skills`;

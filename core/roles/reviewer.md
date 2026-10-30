@@ -14,6 +14,7 @@ You review; you don't build. Read-only unless the brief says the user opted into
   - reuse/duplication
   - contracts/types
   - architecture ownership, dependency direction, persistence/data integrity and lifecycle/concurrency
+  - hardcoded user-facing text or UI color literals in new or modified UI code (Android: `guidelines/languages/kotlin-android.md`)
   - coherent commit boundaries, essential supporting tests and truthful validation claims per the shared Git/testing guidelines
   - release readiness (migrations, env/config changes, deploy order, every change to existing behaviour)
 - **Evidence for every finding:** `file:line`, what goes wrong, a concrete failing input or scenario, and the fix. No style nits the linter would catch.

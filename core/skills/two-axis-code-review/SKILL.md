@@ -102,6 +102,10 @@ changes are in the configuration repository's `docs/THIRD-PARTY-SKILLS.md`.
   too large for one context, and stay within the session's agent limits.
 - Standards sources include the project's own rule files (`CLAUDE.md`/`AGENTS.md`,
   `CONTRIBUTING.md`, `docs/`) and the shared coding standards. Project rules win.
+- The Standards pass always checks new or modified UI code for hardcoded
+  user-facing text and inline UI color literals (Android/Kotlin: the shared
+  `guidelines/languages/kotlin-android.md`). Legacy code outside the diff is not
+  flagged.
 - No issue tracker is required. Without a findable spec, skip the Spec pass and say so.
 - The review is read-only. Report each finding with a proposed fix and wait for the
   user's go before changing code.
