@@ -49,6 +49,17 @@ Deployment tests use throwaway homes and preserve settings, user skills, models,
 hooks and personal memory. Static source/install comparison proves file parity,
 not runtime behavioral parity. Record actual runtime results separately.
 
+On 2026-10-30, fresh sessions of both installed clients returned the expected
+recommendations for all twelve scenarios, including the two staged 3,000-line
+disposable fixtures. Both chose six groups for independent changes and one for
+the indivisible migration, retained supporting tests, protected existing staged
+work and distinguished commit permission from push permission. Their 23 complete
+example messages passed external grammar validation. Codex's read-only child
+environment could not execute Python/rg, so its validator checks ran externally.
+These results establish sampled recommendation behavior, not universal compliance
+or real commit/push enforcement. See the final validation report for inventory,
+configuration preservation and archive evidence.
+
 ## Example messages
 
 These illustrate style only. Verification statements are hypothetical and must be

@@ -1,5 +1,9 @@
 # agent-workflows
 
+This personal engineering-standards configuration extends
+[GeorgeGento's agentic-coding-kit](https://github.com/GeorgeGento/agentic-coding-kit).
+Reusable rules stay in the kit source and retain its Lead/Executor/Specialist design.
+
 A portable setup for AI coding agents (**Claude Code, Codex, opencode**, and local models through any of them). It provides:
 
 - a lean set of global rules;
@@ -19,7 +23,7 @@ One source in `core/` is rendered for each tool by `deploy.py`. Works on Windows
 | `core/guidelines/languages/` | Language-specific rules (on demand): `README.md` index → one file per language (`javascript-typescript.md`, …) |
 | `core/roles/` | `lead` (your main session, loads every session); `executor`, `escalation` and the specialists `reviewer` / `security` / `tester` / `e2e` / `ui-ux` (rendered as subagents) |
 | `core/protocols/` | `hierarchy.md` (roles, briefs, the two-stage audit, worktree lifecycle; read by the Lead) · `agent-protocol.md` (the short part inlined into every agent) · `task-types.md` (feature, analyze, review, security, implement, test, refactor) · `teams.md` (multi-agent mechanics: `.team/` state, adversarial verify, dedup, stop conditions) |
-| `core/skills/` | Harness-neutral skills (`ionic-capacitor`, vendored) |
+| `core/skills/` | Harness-neutral skills (`ionic-capacitor`, vendored; `engineering-git-commits`) |
 | `core/bin/` | `heavy.py` (heavy-command queue) + `heavy_parsers.py` (output summaries) · `worktrees.py` (agent worktree list/apply/clean). Python stdlib only |
 | `adapters/claude-code/` | Claude-only extras: the `/setup` skill |
 | `adapters/opencode/` | opencode plugin that routes heavy commands to the queue |
@@ -31,6 +35,14 @@ One source in `core/` is rendered for each tool by `deploy.py`. Works on Windows
 ## Deploy
 
 Requires Python ≥ 3.11. Anything overwritten is backed up to `<target>/.deploy-backups/`.
+
+Claude Code deployment requires **v2.1.281 or later** for `attribution: false`.
+Deployment merges that setting into existing `settings.json`, preserving unrelated
+hooks, permissions and models. `--no-hook` still disables attribution, but adds no
+queue hooks or model setting. If an older client must share the configuration,
+use the officially supported structured equivalent (`commit: ""`, `pr: ""`,
+`sessionUrl: false`) before running that client; older versions reject the Boolean.
+See [Claude Code's attribution reference](https://code.claude.com/docs/en/settings-reference#attribution).
 
 ```sh
 python deploy.py                       # Claude Code -> ~/.claude (profile: claude)
@@ -124,6 +136,11 @@ python3 ~/.agent-workflows/bin/worktrees.py check-disk    # exit 1 below min_fre
 A skill is a folder with a `SKILL.md` (frontmatter: `name`, `description`). Claude Code, Codex and opencode all read this format. **Treat every third-party skill, hook, MCP server and plugin as executable code, and review the source before enabling it** (see [dependencies-supply-chain](core/guidelines/dependencies-supply-chain.md)).
 
 - **`ionic-capacitor`** (bundled, vendored, MIT): Ionic + Capacitor patterns, dormant until an Ionic project triggers it.
+- **`engineering-git-commits`**: plan atomic change groups, inspect staging scope,
+  draft English messages, and run a read-only grammar validator. Loads the
+  authoritative [Git guideline](core/guidelines/git-and-versioning.md); no automatic
+  Git hooks, commits or pushes. Semantic quality and authorization remain agent
+  responsibilities. See [engineering standards](docs/engineering-standards.md).
 - **`/setup`** (Claude Code only): installs the curated stack skills and subagents, fetched fresh from source.
   - Defaults: `angular-developer`, `frontend-design`, `webapp-testing`, `typescript-pro`, `nestjs-expert`, `caveman`, `graphify`. `caveman` is the terse-tone skill, on by default via `core/rules.md` when installed; turn it off with "stop caveman". `graphify` builds a queryable knowledge graph of a folder.
   - Opt-in catalog (`/setup --list`): React, Vue, JS, Electron, Flutter, quality reviewers, and more.
@@ -148,5 +165,32 @@ A skill is a folder with a `SKILL.md` (frontmatter: `name`, `description`). Clau
 - [ ] Confirm git identity (`git config --global user.name/.email`) and SSH keys
 
 ## Editing
+
+### Sanitized backup
+
+After deployment, `python tools/backup_standards.py` creates a new timestamped RAR
+under `F:/Personal` using the existing WinRAR CLI. It includes allowlisted source,
+kit-owned installed policies/agents, the commit skill, sanitized settings,
+restoration notes and a SHA-256 manifest with source provenance. It excludes
+credentials, sessions, private projects, personal memory contents and caches.
+The script tests archive integrity, extracts into `.output/backup/` and compares
+every file and hash. It never overwrites previous archives. Destination, RAR
+executable and configuration home can be supplied explicitly.
+
+### Changes to existing behaviour
+
+- Default commits now use the shared English category/module/body format and an
+  atomic preparation workflow. Project-specific conventions retain precedence.
+- Staging needs Git-write authorization; commit authorization never implies push.
+- Ordinary fixes/features no longer trigger automatic version bumps or tags.
+- Claude deployment disables attribution, including with `--no-hook`. Check that
+  every client reading these settings supports Boolean attribution (v2.1.281+).
+- Repeated deployment backups with the same timestamp receive unique names;
+  earlier backup content is preserved. Windows queue test fixtures use portable
+  paths and close their own workload pipes without changing queue behavior.
+- Architecture/root-cause/review guidance and commit skill apply to both clients;
+  no model, effort, role hierarchy or mandatory Git hook is introduced.
+
+### Editing source
 
 Edit files in `core/` (or `adapters/`, `profiles/`), run `python -m unittest discover tests`, then re-deploy. Keep `core/rules.md` lean: put deep, situational rules in `core/guidelines/` or `core/protocols/` and let the router point to them. Rules for working *on* this repo are in [`CLAUDE.md`](CLAUDE.md).
