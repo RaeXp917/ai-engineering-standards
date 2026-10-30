@@ -46,6 +46,7 @@ Many unit, fewer integration, fewest E2E.
 - **Full suite before commit (user may skip).** Run the relevant full suite before an authorized commit unless it already passed for the current content or the user explicitly skips it. Do not rerun unchanged checks solely for a commit. If skipped, report that truthfully.
 - **Baseline before blaming.** When a suite fails, check whether the failure already exists on HEAD (clean checkout via `git worktree add <tmp> HEAD`, never `git stash`) and report which failures pre-exist. Pre-existing failures say nothing about your change.
 - Match the project's existing test framework — don't introduce a second one.
+- **Logs are not verification.** Assert behavior, not log output, unless the log itself is a required contract (e.g. an audit log). Log lines never count as test evidence.
 
 ## Review and evidence
 

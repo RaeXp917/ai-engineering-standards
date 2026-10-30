@@ -64,6 +64,9 @@ Shared facts for all three:
     report when no deterministic reproduction exists; baseline in a clean worktree,
     never `git stash`; never touch real user/app data; committing still needs Git
     authorization.
+  - Local adaptation: a `[DEBUG-...]` log with lasting value may stay only after it
+    is rewritten to the project's logger, tag and level (shared diagnostic logging
+    standard), never in place of the regression test.
 - **Compatibility:** the HITL template is a bash script. On Windows it needs Git Bash.
 - **Status:** Installed / Partially verified. Claude Code lists the skill (headless
   discovery check, 2026-10-30). Codex has the identical folder in `~/.agents/skills`;
@@ -89,7 +92,9 @@ Shared facts for all three:
   guidance, never permission to refactor; preserve the project architecture
   (MVVM/Clean, Repository, UseCase, Retrofit, Room, Jetpack Compose);
   `DESIGN-IT-TWICE.md` sub-agents only on the user's request; deleting old tests
-  (`DEEPENING.md`) needs explicit confirmation. Upstream files are otherwise unchanged.
+  (`DEEPENING.md`) needs explicit confirmation; the owning module logs an operation
+  once, and domain code logs through an injected port (shared diagnostic logging
+  standard). Upstream files are otherwise unchanged.
 - **Compatibility:** examples are TypeScript. The principles are language-neutral.
 - **Status:** Installed / Partially verified. Claude Code lists the skill (headless
   discovery check, 2026-10-30). Codex has the identical folder in `~/.agents/skills`;

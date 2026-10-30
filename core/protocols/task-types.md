@@ -50,7 +50,7 @@ Verifiers refute by **exploitability**: "show the concrete attack path, or refut
 
 Owner: **Lead**.
 1. **Decompose** into precise tasks with `depends_on`, who builds each (Lead or executor), and acceptance criteria. Record them in `.team/findings.json`. Vague input gets resolved into tasks and confirmed before building.
-2. **Build**: the Lead does small tasks itself; independent tasks go to executors in parallel (within `max_parallel`), with disjoint SCOPE or a worktree. Dependency chains run in order.
+2. **Build**: the Lead does small tasks itself; independent tasks go to executors in parallel (within `max_parallel`), with disjoint SCOPE or a worktree. Dependency chains run in order. Significant flows ship with proportional [diagnostic logging](../guidelines/security-privacy-logging.md#diagnostic-logging).
 3. **Audit each** (hierarchy, two stages): spec first, then quality, slice green.
 4. **Integrate** in `depends_on` order (worktree diffs applied uncommitted), re-run the full suite, fix regressions, clean up worktrees.
 

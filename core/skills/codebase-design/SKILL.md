@@ -130,3 +130,7 @@ of changes are in the configuration repository's `docs/THIRD-PARTY-SKILLS.md`.
   are read-only and change no code.
 - `DEEPENING.md` "delete old unit tests": deleting tests is destructive. Propose it
   and wait for the user's explicit confirmation.
+- Observability is part of a module's design. The module that owns an operation
+  logs its start, outcome and failure once, so callers do not repeat it. Domain
+  code logs through a logging port injected at a seam, never a platform API. See the
+  shared diagnostic logging standard.

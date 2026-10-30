@@ -20,6 +20,7 @@ For a hard bug (a regression, an intermittent or state-dependent failure, a slow
 - Never weaken an assertion, add a retry, or catch-and-ignore to make a test pass.
 - Flaky? Re-run the single test once to confirm the flake, then find the nondeterminism (time, order, shared state, network, waiting on timers instead of conditions).
 - Remove temporary logs and assertions before reporting.
+- For a hard bug, focused logs at the boundaries that distinguish hypotheses are fair evidence. Keep one afterwards only when it has lasting value (e.g. detects recurrence), rewritten to the project's logger, tag and level per [diagnostic logging](security-privacy-logging.md#diagnostic-logging). A log never replaces the regression test.
 
 ## Recurring defect knowledge
 

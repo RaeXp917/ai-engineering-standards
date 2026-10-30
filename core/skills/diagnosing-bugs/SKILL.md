@@ -152,5 +152,8 @@ of changes are in the configuration repository's `docs/THIRD-PARTY-SKILLS.md`.
 - Take the baseline on a clean `git worktree`, never `git stash`. Never modify or
   wipe real user or app data to reproduce; point the code at a throwaway data dir.
 - Throwaway harnesses, scripts and `[DEBUG-...]` logs are removed before reporting.
+  A log with lasting value (for example one that would detect recurrence) may stay
+  only after it is rewritten to the project's logger, tag and level per the shared
+  diagnostic logging standard; it never replaces the regression test.
 - Phase 6: state the confirmed hypothesis in the report or the prepared commit
   message. Committing still needs the user's explicit Git authorization.
