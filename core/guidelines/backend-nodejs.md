@@ -30,6 +30,7 @@ Read for backend / API work. Targets **Node.js 24.x LTS**, **NestJS latest stabl
 
 - **Public API controllers are frozen** once clients depend on them: ship a new version (`v2`) and down-map from the new schema for the old versions.
 - Consistent success **and** error response shapes; stable error codes; user-safe messages; enough server logs to debug without leaking internals.
+- Outbound calls and background jobs follow [error handling](error-handling-and-resilience.md): timeouts, bounded retries only for idempotent operations, no swallowed errors, no false success, independent work isolated (`Promise.allSettled`), aborts not treated as failures.
 - Request body size limits; validate content type, file type/size, pagination, and sort/filter fields. Protect write/admin endpoints with authentication, authorization guards, rate limiting, and audit logging (see [security](security-privacy-logging.md)).
 - Never enable Swagger / API docs in production unless explicitly requested — it exposes routes, DTOs, and auth flows.
 

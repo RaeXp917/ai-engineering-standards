@@ -68,6 +68,7 @@ Logs are a diagnostic tool for the developers who maintain and test the app, not
 - **Cost:** no expensive formatting or large serialization for a log line; build messages lazily or behind a level check; throttle or sample hot paths.
 - **Policy:** respect the project's production logging, consent, retention, privacy and telemetry rules. Never enable crash reporting, telemetry or remote log upload without authorization.
 - **Truth:** never invent counts, timings or outcomes in examples, logs or reports. Logs complement tests and verification; they never replace them.
+- **Failures:** log an important failure once, where it is handled: stage, exception category, safe context, retryable or not, recovery taken, final outcome, with the stack trace at that boundary. Logging never replaces handling ([error handling](error-handling-and-resilience.md#logging-failures)).
 - **Investigation logs** are temporary and removed after diagnosis (see [debugging](debugging.md)). Keep only logs with lasting diagnostic value, rewritten to the project's tag and level.
 
 ## Scripts against real databases

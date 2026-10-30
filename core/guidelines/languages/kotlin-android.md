@@ -52,6 +52,32 @@ Technical literals stay where they are: JSON/API field names, protocol identifie
 - Commit resource-file changes in the same commit as the UI change that uses them.
 - Scope: new and modified code only. No full-project audit per task and no rewriting of legacy code during fixes or refactors. Report relevant legacy violations under "Observed, not changed".
 
+## Error handling and coroutines
+
+The shared standard is [error handling and resilience](../error-handling-and-resilience.md). On Android:
+
+```kotlin
+// Illustrative; adapt to the project's result types and layers.
+try {
+    repository.fetchProducts()
+} catch (e: CancellationException) {
+    throw e
+} catch (e: IOException) {
+    // Recoverable network failure: map to a retryable error outcome.
+} catch (e: HttpException) {
+    // Map by status: 401/403, 429, 4xx validation, 5xx.
+}
+```
+
+- Always re-throw `CancellationException`. `runCatching` and `catch (e: Exception)` swallow it: exclude it explicitly or avoid them in suspend code.
+- Use `viewModelScope`, `lifecycleScope` or the project's injected application scope; no `GlobalScope`. Handle expected failures inside `viewModelScope.launch` or propagate them to the established error boundary. `CoroutineExceptionHandler` is last-resort reporting, not recovery.
+- `supervisorScope` / `SupervisorJob` only for genuinely independent children, each with its own handling. Work that must succeed or fail together stays in one `coroutineScope`.
+- Retrofit/OkHttp: map `IOException`, `HttpException` and serialization exceptions to the project's result/error type in the data layer; never expose them past the repository. Treat a backend failure inside HTTP 200 as a failure.
+- Room: `@Transaction` / `withTransaction` for atomic multi-step writes. No `fallbackToDestructiveMigration` and no clearing tables after a failed refresh or migration without an agreed recovery policy.
+- WorkManager: return `Result.retry()` only for transient, retry-safe failures with bounded backoff, and `Result.failure()` for permanent ones; use unique work to prevent duplicate syncs. Never return `Result.success()` after a required stage failed.
+- Flow: `catch` handles upstream only; map failures to UI state instead of letting a screen's stream die silently. `retryWhen` only with a bound and a transient-cause check.
+- UI state: every failure ends loading; error messages come from string resources (a `UiText`/`@StringRes` mapping in the presentation layer), never `e.message`.
+
 ## Diagnostic logging
 
 The shared standard is [diagnostic logging](../security-privacy-logging.md#diagnostic-logging). On Android:

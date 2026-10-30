@@ -18,6 +18,7 @@ For a hard bug (a regression, an intermittent or state-dependent failure, a slow
 - Never change code "to see if it helps". Each edit tests a stated hypothesis.
 - Two failed hypotheses in a row: stop, list what you know and what you ruled out, and widen the search (or escalate) instead of a third guess.
 - Never weaken an assertion, add a retry, or catch-and-ignore to make a test pass.
+- A crash fix handles the failure at its owning layer per [error handling](error-handling-and-resilience.md): never a broad catch that hides the defect, never a swallowed `CancellationException`. Don't call a crash fixed without a reproduction that fails before and passes after.
 - Flaky? Re-run the single test once to confirm the flake, then find the nondeterminism (time, order, shared state, network, waiting on timers instead of conditions).
 - Remove temporary logs and assertions before reporting.
 - For a hard bug, focused logs at the boundaries that distinguish hypotheses are fair evidence. Keep one afterwards only when it has lasting value (e.g. detects recurrence), rewritten to the project's logger, tag and level per [diagnostic logging](security-privacy-logging.md#diagnostic-logging). A log never replaces the regression test.

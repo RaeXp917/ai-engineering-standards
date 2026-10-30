@@ -20,6 +20,7 @@ Write as many tests as needed to cover **every realistic scenario** — driven b
 - **Error/failure paths** — invalid input, thrown errors, rejected promises, timeouts, missing resources.
 - **Security cases** — authorization denied, injection/unknown-field rejection, validation failures (see [security](security-privacy-logging.md)).
 - **Concurrency/ordering** where relevant — races, retries, idempotency.
+- **Failure resilience** where the change touches network, persistence, sync or async work — pick only the relevant scenarios from [error handling](error-handling-and-resilience.md#testing-failure-paths): timeout or no network, HTTP 5xx, invalid response, DB write failure, cancellation, partial sync, retry after a transient failure, leaving the screen mid-operation. Assert the controlled outcome (state, preserved data, no false success), not log text.
 - **Regressions** — every bug fix gets a test that fails before the fix and passes after.
 
 Test **observable behavior and contracts**, not implementation details, so tests survive refactors. Don't test trivial pass-throughs or the framework itself.

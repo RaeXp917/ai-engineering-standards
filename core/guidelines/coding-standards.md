@@ -9,7 +9,7 @@ General, language-agnostic standards for writing and editing code. Read this bef
 - **Long-term maintainability** outweighs short-term convenience. Prefer the design that will still make sense in a year.
 - **Single Responsibility.** Each function, class, and component has one reason to change. Split large units into smaller composable ones.
 - **Immutability by default.** Don't mutate inputs, props, or shared state in place — create new objects/arrays and assign. (Framework specifics, e.g. Angular signals, in the frontend guide.)
-- **Errors at boundaries only.** Validate and handle errors where untrusted data enters (API edges, I/O, user input). Don't wrap internal calls in defensive `try/catch` "just in case".
+- **Errors at boundaries only.** Validate and handle errors where untrusted data enters (API edges, I/O, user input). Don't wrap internal calls in defensive `try/catch` "just in case". Failure classification, cancellation, retries and error states: [error handling](error-handling-and-resilience.md).
 - **Shared packages hold only what is shared.** A symbol goes in a shared/common package only when 2+ consumers use it; single-consumer types and constants stay local to that package.
 
 ## Architecture and ownership
@@ -32,7 +32,9 @@ Never impose one project's architecture on another.
 
 After editing, review imports, dependencies, data flow, error boundaries, state
 updates and affected interfaces. Handle nullability explicitly at trust boundaries;
-do not hide missing required data with arbitrary defaults. Respect structured
+do not hide missing required data with arbitrary defaults. Decide which layer owns
+each important failure and what controlled outcome it produces
+([error handling](error-handling-and-resilience.md)). Respect structured
 concurrency, cancellation and lifecycle ownership; release listeners, resources
 and work when their owner ends. Preserve persistence compatibility and migration
 safety without wiping real user state.
