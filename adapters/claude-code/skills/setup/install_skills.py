@@ -155,7 +155,8 @@ def print_catalog() -> None:
                 print(f"    {mark} {name:24} {kind:5}  {_source(meta):36} {meta['trust']}")
         print()
     print("Bundled in the config repo (installed by deploy.py, not listed above):")
-    print("      setup, ionic-capacitor, and the executor/escalation/specialist role agents")
+    print("      setup, ionic-capacitor, diagnosing-bugs, codebase-design, two-axis-code-review,")
+    print("      and the executor/escalation/specialist role agents")
 
 
 def install_git_item(name: str, meta: dict, target_dir: Path, dry: bool) -> bool:

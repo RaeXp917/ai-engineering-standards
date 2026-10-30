@@ -32,7 +32,7 @@ Owner: **Lead**; finders and verifiers are `reviewer` specialists (escalation fo
 - **simplification**: over-abstraction, dead code, needless indirection.
 - **contracts/types**: wrong types, `any`, unsafe assertions, public-API traps.
 
-Verify in refute mode. **Output:** `volN.md`, ranked confirmed-first, blocker → minor. For a small diff, the built-in single-pass `/code-review` is enough. Use this type when the surface needs parallel coverage.
+Verify in refute mode. **Output:** `volN.md`, ranked confirmed-first, blocker → minor. For a small diff, the built-in single-pass `/code-review` is enough. Use this type when the surface needs parallel coverage. When a spec or ticket exists, the `two-axis-code-review` skill adds a separate Standards/Spec report; it uses the same `reviewer` role, not extra agents.
 
 ## security: audit (read-only; fixes on opt-in)
 

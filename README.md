@@ -34,7 +34,8 @@ To see what changed upstream since then:
 | `core/guidelines/languages/` | Language-specific rules (on demand): `README.md` index → one file per language (`javascript-typescript.md`, …) |
 | `core/roles/` | `lead` (your main session, loads every session); `executor`, `escalation` and the specialists `reviewer` / `security` / `tester` / `e2e` / `ui-ux` (rendered as subagents) |
 | `core/protocols/` | `hierarchy.md` (roles, briefs, the two-stage audit, worktree lifecycle; read by the Lead) · `agent-protocol.md` (the short part inlined into every agent) · `task-types.md` (feature, analyze, review, security, implement, test, refactor) · `teams.md` (multi-agent mechanics: `.team/` state, adversarial verify, dedup, stop conditions) |
-| `core/skills/` | Harness-neutral skills (`ionic-capacitor`, vendored; `engineering-git-commits`) |
+| `core/skills/` | Harness-neutral skills (`engineering-git-commits`; vendored: `ionic-capacitor`, `diagnosing-bugs`, `codebase-design`, `two-axis-code-review`) |
+| `docs/THIRD-PARTY-SKILLS.md` | Provenance registry for every vendored external skill |
 | `core/bin/` | `heavy.py` (heavy-command queue) + `heavy_parsers.py` (output summaries) · `worktrees.py` (agent worktree list/apply/clean). Python stdlib only |
 | `adapters/claude-code/` | Claude-only extras: the `/setup` skill |
 | `adapters/opencode/` | opencode plugin that routes heavy commands to the queue |
@@ -147,7 +148,21 @@ python3 ~/.agent-workflows/bin/worktrees.py check-disk    # exit 1 below min_fre
 
 A skill is a folder with a `SKILL.md` (frontmatter: `name`, `description`). Claude Code, Codex and opencode all read this format. **Treat every third-party skill, hook, MCP server and plugin as executable code, and review the source before enabling it** (see [dependencies-supply-chain](core/guidelines/dependencies-supply-chain.md)).
 
+### Third-party skills
+
+Every vendored external skill is recorded in
+[`docs/THIRD-PARTY-SKILLS.md`](docs/THIRD-PARTY-SKILLS.md): author, source, exact
+upstream commit, license, why we adopted it and what we changed. Record an import
+there before committing it.
+
 - **`ionic-capacitor`** (bundled, vendored, MIT): Ionic + Capacitor patterns, dormant until an Ionic project triggers it.
+- **`diagnosing-bugs`** (vendored from Matt Pocock's skills, MIT, adapted): gated
+  diagnosis loop for hard bugs and regressions; extends the debugging guideline.
+- **`codebase-design`** (vendored from Matt Pocock's skills, MIT, adapted): deep-module
+  design vocabulary; guidance only, never a mandate to refactor.
+- **`two-axis-code-review`** (vendored from Matt Pocock's `code-review`, MIT, adapted
+  and renamed): separate Standards and Spec reports for a diff, run by the existing
+  `reviewer` role.
 - **`engineering-git-commits`**: plan atomic change groups, inspect staging scope,
   draft English messages, and run a read-only grammar validator. Loads the
   authoritative [Git guideline](core/guidelines/git-and-versioning.md); no automatic

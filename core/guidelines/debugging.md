@@ -2,6 +2,8 @@
 
 Read when a test fails, a bug is reported, or behavior surprises you. **Find the root cause before changing code.** Guess-and-retry burns tokens and hides the real problem.
 
+For a hard bug (a regression, an intermittent or state-dependent failure, a slowdown) or one that resisted a first fix, use the `diagnosing-bugs` skill when installed. It extends this loop; this guideline still applies.
+
 ## The loop
 
 1. **Reproduce.** Get a failing test or a deterministic repro first. If you can't reproduce it, say so and gather evidence (logs, inputs, environment) instead of guessing.

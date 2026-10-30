@@ -73,7 +73,7 @@ Lean defaults (✅) cover the Angular + NestJS + TypeScript stack; everything el
 - **agents** are Claude Code *subagents* — a single `.md` placed in `~/.claude/agents/<name>.md`, spawned as role-specialized reviewers/builders (e.g. as extra reviewers in multi-agent review/security tasks; the repo's own `executor`/`escalation`/specialist agents come from `deploy.py`).
 - **skill bundles** (`gsap-skills`, `threejs-skills`) install each of their skills as its own folder. Every installed skill's description loads into every session (~650 tokens for GSAP, ~930 for three.js), so recommend installing them into the project that uses them: `--only threejs-skills --target <project>/.claude/skills`.
 - **graphify** is a Python package — `/setup` runs `pip install --upgrade graphifyy` + `graphify install`.
-- **Bundled in the config repo** (deployed by `deploy.py`, no catalog entry): `setup`, the `executor`/`escalation`/`reviewer`/`security`/`tester`/`e2e`/`ui-ux` role agents, and `ionic-capacitor` (vendored, MIT — upstream is dormant so the repo copy is the source of truth).
+- **Bundled in the config repo** (deployed by `deploy.py`, no catalog entry): `setup`, the `executor`/`escalation`/`reviewer`/`security`/`tester`/`e2e`/`ui-ux` role agents, and `ionic-capacitor` (vendored, MIT — upstream is dormant so the repo copy is the source of truth), and the vendored Matt Pocock skills `diagnosing-bugs`, `codebase-design` and `two-axis-code-review` (MIT). Provenance for each: `docs/THIRD-PARTY-SKILLS.md`.
 
 The registry lives in [`install_skills.py`](install_skills.py) — add/remove entries there. All non-official entries are third-party code: review before relying on them.
 
