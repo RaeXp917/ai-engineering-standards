@@ -1,6 +1,6 @@
 ---
 name: engineering-git-commits
-description: Plan coherent atomic commits, review staging scope, and draft or validate descriptive English commit messages. Use for commit preparation or commit-boundary planning; never infer Git-write or push authorization.
+description: Plan coherent atomic commits, review staging scope, and draft or validate descriptive English commit messages. Use for commit preparation, commit-boundary planning, and whenever the user directly asks to commit or push (`commit`, `push`, `git push`, `commit and push`); never infer Git-write or push authorization from anything else.
 ---
 
 # Engineering Git commits
@@ -20,7 +20,9 @@ indivisible groups; do not target a commit count. Keep essential tests with fixe
 For our private configuration repository, apply the standing authorization in the
 global configuration-management guideline: an authorized configuration change
 includes coherent commits, an origin push, remote SHA verification and deployment.
-Outside that scope, without Git-write authorization, return the plan/messages
+A direct commit or push request is Git-write authorization in any repository:
+follow the guideline's "Direct commit and push requests" workflow end to end.
+Outside those cases, without Git-write authorization, return the plan/messages
 only; commit permission does not authorize push. Never silently absorb or unstage unrelated staged work.
 For authorized staging, use explicit paths or reviewed patches and inspect the
 complete staged diff before committing. Follow the guideline's remaining checks.

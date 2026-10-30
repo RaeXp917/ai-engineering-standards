@@ -212,6 +212,7 @@ license and copyright notices remain intact.
 - Default commits now use the shared English category/module/body format and an
   atomic preparation workflow. Project-specific conventions retain precedence.
 - Staging needs Git-write authorization; commit authorization never implies push.
+- A direct `commit` / `push` / `git push` request is that authorization: the agent inspects, makes atomic commits, pushes (only when asked) and verifies the remote SHA.
 - Ordinary fixes/features no longer trigger automatic version bumps or tags.
 - Claude deployment disables attribution, including with `--no-hook`. Check that
   every client reading these settings supports Boolean attribution (v2.1.281+).

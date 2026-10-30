@@ -12,6 +12,7 @@ without separate Git approval. Minimal parsing/instruction checks replace the
 full-suite gate for this scope. The general restrictions below apply elsewhere.
 
 - **Git authorization is scoped.** Implementing a task or preferring atomic commits never grants permission to stage, commit, push, merge, rebase, tag, or rewrite history. Without Git-write authorization, prepare the commit plan and messages only. Explicit commit authorization does not grant push authorization. Follow the user's imperative and the project's policy; never change Git identity or authentication.
+- **A direct commit or push request runs the full workflow.** See [Direct commit and push requests](#direct-commit-and-push-requests).
 - **Agent worktrees are the one standing exception.** `agent/<task-slug>` branches and their worktrees, created by the Lead for a spawned agent, may be removed without asking once their changes are applied to the main checkout (uncommitted) and pass tests. Use `worktrees.py clean`: it removes only worktrees whose changes it verified are in the main checkout. Never remove other worktrees or touch other branches unasked. `worktrees.py list` shows leftovers.
 - When the user asks to commit, run the relevant full suite unless it already passed for the current content or the user explicitly skips it (see [testing](testing.md)). Inspect the staged diff for unrelated work, secrets, PII, generated artifacts and uploads.
 - **Never `git add -A` or `git add .`** — stage specific files by name.
@@ -106,6 +107,35 @@ Before any authorized staging or commit:
    again; push only to the authorized destination with separate push permission.
 
 Do not amend or rewrite shared history to improve message formatting.
+
+## Direct commit and push requests
+
+A direct imperative such as `commit`, `commit everything`, `push`, `git push`,
+`push the changes` or `commit and push` (alone or ending a task message, e.g.
+"git push when you finish") is explicit Git-write authorization for the whole
+workflow below, in any repository. Never run only the literal command over
+uncommitted work. A question ("should we push?") is still not authorization.
+
+1. **Inspect.** `git status --short --branch`, `git diff`, `git diff --cached`,
+   untracked files, current and tracking branch, recent `git log`, and
+   `git reflog` where useful. Understand what changed and why; separate this
+   task's changes from unrelated or pre-existing work. Never invent timestamps
+   or provenance that Git does not record.
+2. **Plan atomic commits** per the [atomic commit workflow](#atomic-commit-workflow),
+   in dependency order, each with its tests and supporting changes.
+3. **Commit** each group: stage only its paths or hunks, review the staged diff,
+   write the message per the [specification](#commit-message-specification) and
+   validate it. Do not ask for per-commit approval. Ask only on a genuine blocker:
+   ambiguous unrelated changes, a conflicting project rule, already-staged foreign
+   work, or a destructive or history-rewriting step.
+4. **Push** only when the request includes push: to the configured upstream of the
+   current branch, never forced. Confirm success and verify the remote branch SHA
+   equals local `HEAD`. A commit-only request stops before pushing.
+5. **Report** the created commits, push result with remote SHA, and any changes
+   left uncommitted with the reason.
+
+With nothing to commit, say so and push existing unpushed commits when push was
+requested. The test-suite and secret/PII checks above still apply before pushing.
 
 ## New projects
 
