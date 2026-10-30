@@ -44,3 +44,20 @@ project validation policies continue to apply outside this configuration scope.
 
 Final reports contain only changed files, deleted archives, commit SHA, push
 status and actual blockers.
+
+## Imported components
+
+Document every external skill, tool, guideline or reusable agent component in
+`docs/THIRD-PARTY-SKILLS.md` before the change that imports it is committed. Each
+entry answers: where it came from, who created it, the exact imported commit (full
+SHA from the fetched repository, never a branch name or a guess), why we chose it,
+what we modified, where it is installed and how to check for upstream updates.
+
+- Vendor selected folders only; never install an upstream plugin or bundle that pulls
+  in a whole collection. Avoid duplicate skill names and competing instructions.
+- Keep the upstream license and copyright notice (`UPSTREAM-LICENSE`) and mark local
+  changes as local, never as upstream text.
+- On an update, record the previous and new commits and a summary of what changed.
+  Re-apply local adaptations; never overwrite them silently.
+- Updates are deliberate changes. Never pull upstream automatically, for example on
+  client startup or deploy.
