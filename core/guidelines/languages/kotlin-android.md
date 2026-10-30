@@ -51,3 +51,23 @@ Technical literals stay where they are: JSON/API field names, protocol identifie
 - Reuse existing string and color resources; add well-named ones only when needed. Verify placeholders and resource references, and follow the project's localization conventions.
 - Commit resource-file changes in the same commit as the UI change that uses them.
 - Scope: new and modified code only. No full-project audit per task and no rewriting of legacy code during fixes or refactors. Report relevant legacy violations under "Observed, not changed".
+
+## Diagnostic logging
+
+The shared standard is [diagnostic logging](../security-privacy-logging.md#diagnostic-logging). On Android:
+
+- Reuse the project's mechanism: its logging wrapper, Timber only if already installed, Logcat, or a domain logging port. Never import `android.util.Log` or Timber into framework-independent domain modules.
+- Reuse the project's existing tags and categories (for example `PAGING`, `OFFLINE`, `SYNC_CHECK`, `API_CHECK`) instead of a competing naming scheme. Centralize repeated tags and event names (for example a `LogTags` object) when the project does so.
+- Developer log messages are not user-facing text: they stay out of `strings.xml`. The no-hardcoded-UI rule above is unchanged.
+- Gate DEBUG and VERBOSE output to debug builds (`BuildConfig.DEBUG` or the logger's tree setup). Never log per recomposition, per Flow emission or per catalog item.
+
+Illustrative format for a product sync (not real output; pick metrics from the actual implementation and never invent values):
+
+```text
+SYNC_PRODUCTS | START | trigger=manual
+SYNC_PRODUCTS | FETCH | batch=1 | received=500 | elapsedMs=230
+SYNC_PRODUCTS | DATABASE | inserted=1020 | updated=164 | skipped=0
+SYNC_PRODUCTS | COMPLETE | total=1184 | durationMs=1580
+SYNC_PRODUCTS | ERROR | stage=fetch | batch=3 | httpStatus=503 | retryable=true
+SYNC_PRODUCTS | RETRY | attempt=2 | delayMs=2000
+```

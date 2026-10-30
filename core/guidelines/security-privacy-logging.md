@@ -51,6 +51,25 @@ Read for anything touching auth, secrets, user data, or logs. Security is a prim
 - Audit-log security-relevant writes: login/authorization failures, admin actions, data export/delete, key/secret/role changes, destructive operations.
 - Logs are rotation/retention-aware; exclude them from git (except a documented `logs/.gitkeep`). Check existing logs early when debugging runtime issues.
 
+## Diagnostic logging
+
+Logs are a diagnostic tool for the developers who maintain and test the app, not only for agents. Write code a developer can diagnose, not only code that works when everything goes right. For significant features, API integrations, sync and background jobs, persistence changes and hard bug fixes, proportional logging is part of implementation quality and is added without being asked. Trivial changes (a resource rename) may need none. Never add a log just to satisfy this rule.
+
+- **Answer a developer's questions:** which operation and subsystem, what triggered it, the relevant state or condition, how much data, success or failure and why (where known), duration, and what happens next.
+- **Where it pays:**
+  - *API and network:* operation or endpoint name, outcome, HTTP status and safe error category, duration, retries and their outcome, timeouts and connectivity failures, unexpected responses.
+  - *Sync and background work:* start and trigger, scope selected, batch progress, received / inserted / updated / skipped / rejected counts, completion, total duration, failed stage and retry behavior.
+  - *Persistence:* transaction and migration outcomes, diagnostically significant empty results, consistency failures, recovery and fallback paths, critical state transitions.
+  - *Lifecycle and state:* important transitions, initialization failures, relevant config changes, job start and completion, cancellation and retry, unexpected navigation or state inconsistencies.
+- **Not logged:** every line, recomposition, Flow emission or UI event; whole payloads; every database row or catalog item (log aggregates and batch progress); high-frequency sensor values without a specific need; anything in the never-log list above.
+- **Levels:** DEBUG for detailed development diagnostics, disabled or gated outside development builds; INFO for operational milestones; WARN for unexpected but recoverable conditions; ERROR for failed operations that need investigation. Normal events are not warnings.
+- **Format:** a consistent tag, a phase and `key=value` context, e.g. `OFFLINE_SYNC | COMPLETE | uploaded=11 | failed=1 | durationMs=940`. Never `here`, `test`, `reached this method` or `something failed`. Use a safe correlation ID only when it traces one operation across layers; never invent identifiers. Log each event once, in the layer that has the context, not again in every layer it passes.
+- **Reuse the project's mechanism:** its logger or wrapper and its existing tags and categories; keep tags and event names centralized per project convention. Add a logging library only when the project has none and the need is real. Framework-independent domain code logs through an existing port or abstraction, never a platform API.
+- **Cost:** no expensive formatting or large serialization for a log line; build messages lazily or behind a level check; throttle or sample hot paths.
+- **Policy:** respect the project's production logging, consent, retention, privacy and telemetry rules. Never enable crash reporting, telemetry or remote log upload without authorization.
+- **Truth:** never invent counts, timings or outcomes in examples, logs or reports. Logs complement tests and verification; they never replace them.
+- **Investigation logs** are temporary and removed after diagnosis (see [debugging](debugging.md)). Keep only logs with lasting diagnostic value, rewritten to the project's tag and level.
+
 ## Scripts against real databases
 
 - **Connect through the project's own connection helper/CLI**; never open `.env*` or config files to extract credentials, URIs, or DB names.
