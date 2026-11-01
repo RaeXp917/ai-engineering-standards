@@ -410,6 +410,43 @@ class OpencodeDeployTests(DeployCase):
         self.assertIn(json.dumps(heavy.as_posix()), plugin)
         self.assertTrue(heavy.exists())
 
+    def write_user_models(self, lead):
+        memory = self.home / ".agent-memory"
+        memory.mkdir()
+        (memory / "settings.toml").write_text(
+            f'[models.opencode]\nlead = "{lead}"\n', encoding="utf-8")
+
+    def test_config_gets_auto_permission_and_keeps_other_keys(self):
+        self.target.mkdir(parents=True)
+        (self.target / "opencode.json").write_text('{"theme": "dark"}', encoding="utf-8")
+        self.assertOk(self.deploy("opencode", self.target))
+        config = json.loads((self.target / "opencode.json").read_text(encoding="utf-8"))
+        self.assertEqual(config["permission"], "allow")
+        self.assertEqual(config["theme"], "dark")
+        self.assertNotIn("model", config)  # no Lead chosen in settings.toml
+
+    def test_chosen_lead_model_written_with_its_notes(self):
+        self.write_user_models("opencode-go/deepseek-v4.1-flash")
+        self.assertOk(self.deploy("opencode", self.target))
+        config = json.loads((self.target / "opencode.json").read_text(encoding="utf-8"))
+        self.assertEqual(config["model"], "opencode-go/deepseek-v4.1-flash")
+        agents = (self.target / "AGENTS.md").read_text(encoding="utf-8")
+        self.assertIn("Model notes: DeepSeek V4.1 Flash", agents)
+
+    def test_model_without_notes_adds_nothing(self):
+        self.write_user_models("anthropic/claude-sonnet-5-5")
+        self.assertOk(self.deploy("opencode", self.target))
+        agents = (self.target / "AGENTS.md").read_text(encoding="utf-8")
+        self.assertNotIn("Model notes:", agents)
+
+    def test_invalid_config_is_left_untouched(self):
+        self.target.mkdir(parents=True)
+        (self.target / "opencode.json").write_text("{broken", encoding="utf-8")
+        result = self.deploy("opencode", self.target)
+        self.assertOk(result)
+        self.assertIn("not valid JSON", result.stdout)
+        self.assertEqual((self.target / "opencode.json").read_text(encoding="utf-8"), "{broken")
+
     @unittest.skipUnless(shutil.which("node"), "node not installed")
     def test_plugin_is_valid_javascript(self):
         self.assertOk(self.deploy("opencode", self.target))

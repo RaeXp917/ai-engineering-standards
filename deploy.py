@@ -11,8 +11,10 @@ Renders core/ (rules, guidelines, roles, protocols, skills) for one harness:
                              agents/<role>.toml, skills in ~/.agents/skills,
                              the queue's lock dir and the memory dir made writable in its
                              sandbox (config.toml)
-  opencode    -> ~/.config/opencode : AGENTS.md (inlined), agents/<role>.md,
-                             skills/, a plugin routing heavy bash commands to the queue
+  opencode    -> ~/.config/opencode : AGENTS.md (inlined, plus notes for the Lead model
+                             from adapters/opencode/models/), agents/<role>.md, skills/,
+                             a plugin routing heavy bash commands to the queue, and the
+                             profile's permission plus the chosen Lead model in opencode.json
 
 Role models and max_parallel come from profiles/<name>.toml, overridden by the
 user's ~/.agent-memory/settings.toml, overridden by --max-parallel. The scripts in
@@ -85,6 +87,10 @@ MEMORY_SEED_DIR = CORE / "memory-seed"
 SETTINGS_FILE = "settings.toml"
 HOOK_MATCHER = "Bash|PowerShell"
 OPENCODE_PLUGIN = ADAPTERS / "opencode" / "plugins" / "heavy-queue.js"
+# Per-model notes appended to opencode's AGENTS.md: <model id without provider>.md.
+OPENCODE_MODEL_NOTES = ADAPTERS / "opencode" / "models"
+OPENCODE_CONFIG_FILE = "opencode.json"
+OPENCODE_SCHEMA = "https://opencode.ai/config.json"
 HOOK_ID = "heavy.py\" hook"  # identifies our hook entry inside settings.json
 SESSION_HOOK_ID = "worktrees.py\" list"  # identifies our SessionStart hook entry
 CODEX_SANDBOX_TABLE = "sandbox_workspace_write"
@@ -266,6 +272,36 @@ def render_opencode_plugin(template: str, heavy_path: Path) -> str:
                     .replace("__HEAVY__", json.dumps(heavy_path.as_posix())))
 
 
+def model_notes(lead_model: str) -> str | None:
+    """Return the opencode notes for this Lead model (`provider/id` -> models/<id>.md), if any.
+
+    Example:
+        model_notes("opencode-go/deepseek-v4.1-flash")  # -> text of deepseek-v4.1-flash.md
+    """
+    if not lead_model:
+        return None
+    path = OPENCODE_MODEL_NOTES / f"{lead_model.rsplit('/', 1)[-1]}.md"
+    return path.read_text(encoding="utf-8").strip() if path.is_file() else None
+
+
+def merge_opencode_config(config: dict, permission: str | None, lead_model: str | None) -> dict:
+    """Return opencode.json with the profile's permission and chosen Lead model (input not mutated).
+
+    Other keys are preserved. `permission: "allow"` is opencode's persistent auto mode.
+
+    Example:
+        merge_opencode_config({}, "allow", "opencode-go/deepseek-v4.1-flash")
+        # -> {"$schema": ..., "permission": "allow", "model": "opencode-go/deepseek-v4.1-flash"}
+    """
+    merged = json.loads(json.dumps(config))
+    merged.setdefault("$schema", OPENCODE_SCHEMA)
+    if permission:
+        merged["permission"] = permission
+    if lead_model:
+        merged["model"] = lead_model
+    return merged
+
+
 def merge_hook(settings: dict, command: str) -> dict:
     """Return settings with our PreToolUse queue hook added or refreshed (idempotent).
 
@@ -429,10 +465,34 @@ class Deployer:
         self._clear_destination(self.target / "README.md")
         self._place(REPO_ROOT / "README.md", self.target / "README.md")
 
-    def deploy_instructions(self, max_parallel: int) -> None:
+    def deploy_instructions(self, max_parallel: int, lead_model: str = "") -> None:
         rules = RULES_FILE.read_text(encoding="utf-8")
-        self._write(self.target / self.tool.instructions_file,
-                    render_instructions(self.tool, rules, self.target, max_parallel))
+        text = render_instructions(self.tool, rules, self.target, max_parallel)
+        notes = model_notes(lead_model) if self.tool.name == "opencode" else None
+        if notes:
+            self.log(f"notes   {lead_model} model notes appended")
+            text = f"{text.rstrip()}\n\n{notes}\n"
+        self._write(self.target / self.tool.instructions_file, text)
+
+    def deploy_opencode_config(self, permission: str | None, lead_model: str | None) -> None:
+        """Merge permission (auto mode) and the chosen Lead model into opencode.json."""
+        path = self.target / OPENCODE_CONFIG_FILE
+        config = {}
+        if path.exists():
+            try:
+                config = json.loads(path.read_text(encoding="utf-8"))
+            except json.JSONDecodeError as exc:
+                self.log(f"! {path} is not valid JSON ({exc}); permission and model NOT changed")
+                return
+        merged = merge_opencode_config(config, permission, lead_model)
+        if merged == config:
+            self.log(f"ok      {path} (permission and model already present)")
+            return
+        if not self.dry:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(json.dumps(merged, indent=2) + "\n", encoding="utf-8")
+        self.log(f"config  {path} (permission {merged.get('permission')}; "
+                 f"model {merged.get('model', '(app choice)')})")
 
     def deploy_agents(self, models: dict[str, str]) -> None:
         protocol = AGENT_PROTOCOL.read_text(encoding="utf-8")
@@ -561,8 +621,8 @@ class Deployer:
 
     def run(self) -> None:
         user = self.load_user_settings()
-        settings = resolve_settings(self.tool.name, _load_profile_file(self.profile), user,
-                                    self.max_parallel_flag)
+        profile = _load_profile_file(self.profile)
+        settings = resolve_settings(self.tool.name, profile, user, self.max_parallel_flag)
         models = settings.models
         self.log(f"tool:    {self.tool.name}")
         self.log(f"target:  {self.target}")
@@ -573,8 +633,11 @@ class Deployer:
             self.log(f"hint    no models for {self.tool.name} in {self.memory / SETTINGS_FILE}; "
                      "using profile defaults (run /setup to choose)")
         self.deploy_owned()
-        self.deploy_instructions(settings.max_parallel)
+        self.deploy_instructions(settings.max_parallel, models.get(MAIN_SESSION_ROLE, ""))
         self.deploy_agents(models)
+        if self.tool.name == "opencode":
+            self.deploy_opencode_config(profile.get("permission"),
+                                        models.get(MAIN_SESSION_ROLE) if settings.lead_chosen else None)
         self.deploy_skills()
         self.deploy_bin()
         self.deploy_memory()
@@ -586,8 +649,9 @@ class Deployer:
             self.deploy_sandbox_root()
         print()
         print(f"Done ({self.steps} step(s)).")
-        if settings.lead_chosen and self.tool.hook == "settings" and self.hook:
-            return  # the Lead model was written into settings.json
+        if settings.lead_chosen and ((self.tool.hook == "settings" and self.hook)
+                                     or self.tool.name == "opencode"):
+            return  # the Lead model was written into settings.json / opencode.json
         lead = models.get(MAIN_SESSION_ROLE) or "(your choice)"
         where = {"claude-code": "/config or settings.json \"model\"",
                  "codex": "\"model\" in ~/.codex/config.toml",

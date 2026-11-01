@@ -38,7 +38,7 @@ To see what changed upstream since then:
 | `docs/THIRD-PARTY-SKILLS.md` | Provenance registry for every vendored external skill |
 | `core/bin/` | `heavy.py` (heavy-command queue) + `heavy_parsers.py` (output summaries) · `worktrees.py` (agent worktree list/apply/clean). Python stdlib only |
 | `adapters/claude-code/` | Claude-only extras: the `/setup` skill |
-| `adapters/opencode/` | opencode plugin that routes heavy commands to the queue |
+| `adapters/opencode/` | opencode plugin that routes heavy commands to the queue · `models/<model-id>.md` notes appended to `AGENTS.md` for that Lead model (e.g. DeepSeek V4.1 Flash) |
 | `profiles/*.toml` | Role → model defaults and `max_parallel`: `claude`, `openai` (Codex), `opencode`, `local` |
 | `deploy.py` | Renders and installs everything for one tool |
 | `core/memory-seed/` | Seeded into `~/.agent-memory/` if missing: `MEMORY.md`, `README.md`, `settings.toml` |
@@ -73,9 +73,10 @@ What each tool gets:
 
 | | Claude Code | Codex | opencode |
 | --- | --- | --- | --- |
-| Instructions | `CLAUDE.md` with `@imports` | `AGENTS.md`, always-loaded files inlined | `AGENTS.md`, inlined |
+| Instructions | `CLAUDE.md` with `@imports` | `AGENTS.md`, always-loaded files inlined | `AGENTS.md`, inlined, plus `adapters/opencode/models/<model-id>.md` notes for the chosen Lead model |
+| Permissions / model | `settings.json` (`model` if chosen) | `config.toml` (user-owned) | `opencode.json`: profile `permission` (`"allow"` = persistent auto mode) and the chosen Lead `model`; other keys kept |
 | Role agents | `agents/<role>.md` (`model:`) | `agents/<role>.toml` (`model`, `developer_instructions`) | `agents/<role>.md` (`mode: subagent`, `model: provider/id`) |
-| Skills | `~/.claude/skills/` (+ `/setup`) | `~/.agents/skills/` | `~/.config/opencode/skills/` |
+| Skills | `~/.claude/skills/` (+ `/setup`) | `~/.agents/skills/` | `~/.config/opencode/skills/` (opencode also reads `~/.claude/skills/` and `~/.agents/skills/`, so Claude and Codex skills load too) |
 | Heavy queue | PreToolUse hook merged into `settings.json` (+ a SessionStart hook reporting leftover agent worktrees) | instruction (agents call `heavy.py`); lock dir added to `[sandbox_workspace_write] writable_roots` in `config.toml` | `plugins/heavy-queue.js` |
 | Personal memory | `@~/.agent-memory/MEMORY.md` import (live) | "read `~/.agent-memory/MEMORY.md` at session start" line; memory dir added to `writable_roots` | same instruction line as Codex |
 

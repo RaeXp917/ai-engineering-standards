@@ -4,6 +4,10 @@
 
 max_parallel = 1
 
+# Written into opencode.json. "allow" = persistent auto mode (no permission prompts);
+# the rules and model notes keep destructive actions behind a chat confirmation.
+permission = "allow"
+
 [models]
 lead = "anthropic/claude-sonnet-5-5"
 executor = "anthropic/claude-sonnet-5-5"
