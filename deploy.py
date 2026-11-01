@@ -284,19 +284,24 @@ def model_notes(lead_model: str) -> str | None:
     return path.read_text(encoding="utf-8").strip() if path.is_file() else None
 
 
-def merge_opencode_config(config: dict, permission: str | None, lead_model: str | None) -> dict:
-    """Return opencode.json with the profile's permission and chosen Lead model (input not mutated).
+def merge_opencode_config(config: dict, permission: str | None, lead_model: str | None,
+                          mcp: dict | None = None) -> dict:
+    """Return opencode.json with the profile's permission, MCP servers and chosen Lead model.
 
-    Other keys are preserved. `permission: "allow"` is opencode's persistent auto mode.
+    Other keys and MCP servers with other names are preserved; the input is not mutated.
+    `permission: "allow"` is opencode's persistent auto mode.
 
     Example:
-        merge_opencode_config({}, "allow", "opencode-go/deepseek-v4.1-flash")
-        # -> {"$schema": ..., "permission": "allow", "model": "opencode-go/deepseek-v4.1-flash"}
+        merge_opencode_config({}, "allow", "opencode-go/deepseek-v4.1-flash",
+                              {"code-review-graph": {"type": "local", "command": ["crg"]}})
+        # -> {"$schema": ..., "permission": "allow", "mcp": {...}, "model": "opencode-go/..."}
     """
     merged = json.loads(json.dumps(config))
     merged.setdefault("$schema", OPENCODE_SCHEMA)
     if permission:
         merged["permission"] = permission
+    if mcp:
+        merged["mcp"] = {**merged.get("mcp", {}), **json.loads(json.dumps(mcp))}
     if lead_model:
         merged["model"] = lead_model
     return merged
@@ -474,8 +479,9 @@ class Deployer:
             text = f"{text.rstrip()}\n\n{notes}\n"
         self._write(self.target / self.tool.instructions_file, text)
 
-    def deploy_opencode_config(self, permission: str | None, lead_model: str | None) -> None:
-        """Merge permission (auto mode) and the chosen Lead model into opencode.json."""
+    def deploy_opencode_config(self, permission: str | None, lead_model: str | None,
+                               mcp: dict | None = None) -> None:
+        """Merge permission (auto mode), MCP servers and the chosen Lead model into opencode.json."""
         path = self.target / OPENCODE_CONFIG_FILE
         config = {}
         if path.exists():
@@ -484,14 +490,15 @@ class Deployer:
             except json.JSONDecodeError as exc:
                 self.log(f"! {path} is not valid JSON ({exc}); permission and model NOT changed")
                 return
-        merged = merge_opencode_config(config, permission, lead_model)
+        merged = merge_opencode_config(config, permission, lead_model, mcp)
         if merged == config:
-            self.log(f"ok      {path} (permission and model already present)")
+            self.log(f"ok      {path} (permission, MCP servers and model already present)")
             return
         if not self.dry:
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(json.dumps(merged, indent=2) + "\n", encoding="utf-8")
         self.log(f"config  {path} (permission {merged.get('permission')}; "
+                 f"mcp {', '.join(sorted(mcp or {})) or '-'}; "
                  f"model {merged.get('model', '(app choice)')})")
 
     def deploy_agents(self, models: dict[str, str]) -> None:
@@ -637,7 +644,8 @@ class Deployer:
         self.deploy_agents(models)
         if self.tool.name == "opencode":
             self.deploy_opencode_config(profile.get("permission"),
-                                        models.get(MAIN_SESSION_ROLE) if settings.lead_chosen else None)
+                                        models.get(MAIN_SESSION_ROLE) if settings.lead_chosen else None,
+                                        profile.get("mcp"))
         self.deploy_skills()
         self.deploy_bin()
         self.deploy_memory()

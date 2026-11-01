@@ -8,6 +8,12 @@ max_parallel = 1
 # the rules and model notes keep destructive actions behind a chat confirmation.
 permission = "allow"
 
+# MCP servers merged into opencode.json "mcp" (entries with other names are kept).
+# code-review-graph: `uv tool install code-review-graph==2.3.9` (see docs/THIRD-PARTY-SKILLS.md).
+[mcp.code-review-graph]
+type = "local"
+command = ["code-review-graph", "serve"]
+
 [models]
 lead = "anthropic/claude-sonnet-5-5"
 executor = "anthropic/claude-sonnet-5-5"

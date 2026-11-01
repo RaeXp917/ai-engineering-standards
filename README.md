@@ -34,7 +34,7 @@ To see what changed upstream since then:
 | `core/guidelines/languages/` | Language-specific rules (on demand): `README.md` index → one file per language (`javascript-typescript.md`, …) |
 | `core/roles/` | `lead` (your main session, loads every session); `executor`, `escalation` and the specialists `reviewer` / `security` / `tester` / `e2e` / `ui-ux` (rendered as subagents) |
 | `core/protocols/` | `hierarchy.md` (roles, briefs, the two-stage audit, worktree lifecycle; read by the Lead) · `agent-protocol.md` (the short part inlined into every agent) · `task-types.md` (feature, analyze, review, security, implement, test, refactor) · `teams.md` (multi-agent mechanics: `.team/` state, adversarial verify, dedup, stop conditions) |
-| `core/skills/` | Harness-neutral skills (`engineering-git-commits`; vendored: `ionic-capacitor`, `diagnosing-bugs`, `codebase-design`, `two-axis-code-review`) |
+| `core/skills/` | Harness-neutral skills (`engineering-git-commits`; vendored: `ionic-capacitor`, `diagnosing-bugs`, `codebase-design`, `two-axis-code-review`, `graph-*` from code-review-graph) |
 | `docs/THIRD-PARTY-SKILLS.md` | Provenance registry for every vendored external skill |
 | `core/bin/` | `heavy.py` (heavy-command queue) + `heavy_parsers.py` (output summaries) · `worktrees.py` (agent worktree list/apply/clean). Python stdlib only |
 | `adapters/claude-code/` | Claude-only extras: the `/setup` skill |
@@ -164,6 +164,11 @@ there before committing it.
 - **`two-axis-code-review`** (vendored from Matt Pocock's `code-review`, MIT, adapted
   and renamed): separate Standards and Spec reports for a diff, run by the existing
   `reviewer` role.
+- **`graph-*`** (vendored from tirth8205/code-review-graph v2.3.9, MIT, adapted and
+  renamed): `graph-build`, `graph-explore`, `graph-debug`, `graph-refactor`,
+  `graph-review-changes`, `graph-review-delta`, `graph-review-pr`. They give graph
+  context (callers, flows, blast radius, test gaps) from the `code-review-graph` MCP
+  server. Our guidelines, roles and skills still own review, debugging and refactors.
 - **`engineering-git-commits`**: plan atomic change groups, inspect staging scope,
   draft English messages, and run a read-only grammar validator. Loads the
   authoritative [Git guideline](core/guidelines/git-and-versioning.md); no automatic
@@ -181,6 +186,7 @@ there before committing it.
 
 ### MCP servers & plugins (install manually)
 
+- **code-review-graph** (needed by the `graph-*` skills): `uv tool install code-review-graph==2.3.9`, then register `code-review-graph serve` per user. Claude Code: `claude mcp add --scope user code-review-graph -- code-review-graph serve`. Codex: `[mcp_servers.code-review-graph]` in `~/.codex/config.toml`. opencode: `deploy.py` writes it from `profiles/opencode.toml`. Details: [`docs/THIRD-PARTY-SKILLS.md`](docs/THIRD-PARTY-SKILLS.md).
 - **MCP:** **Context7** (version-specific library docs) · **Playwright** (`claude mcp add playwright npx @playwright/mcp@latest`) · **Figma**.
 - **Claude Code plugins:** TypeScript LSP · Code Review (a built-in `/code-review` also ships).
 - **Browse:** `github.com/anthropics/skills` · `github.com/hesreallyhim/awesome-claude-code` · `github.com/VoltAgent/awesome-agent-skills`.
@@ -190,6 +196,7 @@ there before committing it.
 - [ ] `python deploy.py` (plus `--tool codex` / `--tool opencode` for the tools you use)
 - [ ] Claude Code: `/setup` asks for your defaults (models, `max_parallel`, disk threshold) and writes `~/.agent-memory/settings.toml`; otherwise set the Lead model yourself (Codex: `~/.codex/config.toml`; opencode: `opencode.json`)
 - [ ] Claude Code: `/setup` for stack skills; add MCP + plugins; add a permissions allowlist (`/fewer-permission-prompts`)
+- [ ] code-review-graph CLI + per-user MCP registration for Claude Code and Codex (see MCP servers below)
 - [ ] Confirm git identity (`git config --global user.name/.email`) and SSH keys
 
 ## Editing

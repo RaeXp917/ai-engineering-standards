@@ -424,6 +424,14 @@ class OpencodeDeployTests(DeployCase):
         self.assertEqual(config["permission"], "allow")
         self.assertEqual(config["theme"], "dark")
         self.assertNotIn("model", config)  # no Lead chosen in settings.toml
+        self.assertEqual(config["mcp"]["code-review-graph"],
+                         {"type": "local", "command": ["code-review-graph", "serve"]})
+
+    def test_profile_mcp_keeps_user_servers(self):
+        merged = deploy.merge_opencode_config(
+            {"mcp": {"mine": {"type": "remote", "url": "https://x"}}}, None, None,
+            {"code-review-graph": {"type": "local", "command": ["code-review-graph", "serve"]}})
+        self.assertEqual(sorted(merged["mcp"]), ["code-review-graph", "mine"])
 
     def test_chosen_lead_model_written_with_its_notes(self):
         self.write_user_models("opencode-go/deepseek-v4.1-flash")

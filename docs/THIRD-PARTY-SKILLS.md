@@ -164,6 +164,70 @@ Shared facts for all three:
 - **Last reviewed upstream:** `7098588` (still upstream HEAD on 2026-10-30)
 - **Status:** Installed / Verified (provenance matched by blob hash)
 
+## code-review-graph (`graph-*` skills + MCP server)
+
+Seven skills from the `skills/` folder of code-review-graph, plus its MCP server. The
+package's own `install` command, its hooks (`hooks/`), its VS Code extension and its
+per-repository `.mcp.json` / `opencode.json` / `CLAUDE.md` / `AGENTS.md` injection
+are deliberately not used.
+
+- **Author:** Tirth Kanani
+- **Repository:** https://github.com/tirth8205/code-review-graph
+- **Imported revision:** tag `v2.3.9`, commit `343ab7cea29d47a3e805381e09f8243a43d43d88`
+  (released to PyPI 2026-09-18, past our 14-day cooldown). `skills/` last changed
+  upstream in `1e64982845949ba55f09204485b1cdcfc6e4e2db` (2026-09-14).
+- **License:** MIT, Copyright (c) 2026 Tirth Kanani. A copy is kept as
+  `UPSTREAM-LICENSE` in each skill folder.
+- **Imported:** 2026-11-02
+- **Last reviewed upstream:** `d72e8fbf7ef571b668c26a4222a284bf7792e7a1` (main,
+  2026-10-15). No changes to `skills/` since the pin.
+- **Why adopted:** a local tree-sitter knowledge graph of the repository (callers,
+  callees, flows, communities, risk-scored diffs, blast radius) that narrows which
+  files an agent reads before a review, debug or refactor. Saves tokens on large
+  codebases.
+- **Supply-chain review (2026-11-02):** 32.5k stars, maintained, MIT. Source scan of
+  v2.3.9: no telemetry; outbound HTTP only in the opt-in embedding providers
+  (OpenAI-compatible, MiniMax, Voyage, Google), which need an API key and an explicit
+  `embed_graph` call. `subprocess` use is git/svn for change detection.
+- **Runtime install (not vendored):** `uv tool install code-review-graph==2.3.9
+  --exclude-newer <cutoff>` (dependencies limited to releases at least 14 days old).
+  MCP server `code-review-graph serve`, registered per user:
+  - Claude Code: `claude mcp add --scope user code-review-graph -- code-review-graph serve`
+  - Codex: `[mcp_servers.code-review-graph]` in `~/.codex/config.toml`
+    (`command = "code-review-graph"`, `args = ["serve"]`)
+  - opencode: `profiles/opencode.toml` `[mcp.code-review-graph]`, merged into
+    `opencode.json` by `deploy.py`
+- **Local paths and upstream names:**
+
+  | Local skill | Upstream skill |
+  | --- | --- |
+  | [`graph-build`](../core/skills/graph-build/) | `build-graph` |
+  | [`graph-explore`](../core/skills/graph-explore/) | `explore-codebase` |
+  | [`graph-debug`](../core/skills/graph-debug/) | `debug-issue` |
+  | [`graph-refactor`](../core/skills/graph-refactor/) | `refactor-safely` |
+  | [`graph-review-changes`](../core/skills/graph-review-changes/) | `review-changes` |
+  | [`graph-review-delta`](../core/skills/graph-review-delta/) | `review-delta` |
+  | [`graph-review-pr`](../core/skills/graph-review-pr/) | `review-pr` |
+
+- **Adapted:** yes.
+  - Renamed with a `graph-` prefix, so generic names (`review-pr`, `debug-issue`) do
+    not collide with other bundles. The prefix also marks them as graph helpers.
+  - `description` rewritten in each skill: it now states that the skill provides
+    graph context and names the guideline, role or skill that owns the process
+    (debugging guideline and `diagnosing-bugs`; `reviewer` and `two-axis-code-review`;
+    coding standards and `codebase-design`).
+  - Added `## Local adaptation (not upstream text)` to each skill. It covers: graph
+    output is a lead, confirmed in source; fall back to grep when the MCP server is
+    missing; no hooks, so rebuild when stale; do not edit `.gitignore`. Review skills
+    use our report format and never post comments or run Git writes. `graph-refactor`
+    runs `apply_refactor_tool` only after the user's go, and needs explicit
+    confirmation for public renames.
+  - Step text is unchanged from upstream.
+- **Status:** Installed / Partially verified (2026-11-02). Skills deployed to all
+  three clients; Claude Code lists them. MCP server: `claude mcp get` and
+  `opencode mcp list` report it connected; `codex mcp list` shows it enabled (no
+  live health check there).
+
 ## Checking for upstream updates
 
 Use a scratch clone, never this repository:
@@ -173,6 +237,14 @@ git clone https://github.com/mattpocock/skills mp-skills
 git -C mp-skills log --oneline 49dd158d1076134a641b33efb035946536778336..origin/main -- \
   skills/engineering/diagnosing-bugs skills/engineering/codebase-design skills/engineering/code-review
 git -C mp-skills diff 49dd158d1076134a641b33efb035946536778336 origin/main -- skills/engineering/code-review
+```
+
+For code-review-graph, check `skills/` since the pinned tag and the newest PyPI release
+(it must be at least 14 days old before `uv tool install code-review-graph==<ver>`):
+
+```sh
+git clone https://github.com/tirth8205/code-review-graph crg
+git -C crg log --oneline v2.3.9..origin/main -- skills
 ```
 
 Apply an update by hand, re-apply each `Adapted` change above, then update this file:
