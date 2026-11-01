@@ -456,6 +456,35 @@ class OpencodeDeployTests(DeployCase):
         self.assertEqual((self.target / "opencode.json").read_text(encoding="utf-8"), "{broken")
 
     @unittest.skipUnless(shutil.which("node"), "node not installed")
+    def test_plugin_v2_shell_hook_wraps_heavy_commands_only(self):
+        self.assertOk(self.deploy("opencode", self.target))
+        mjs = self.home / "plugin.mjs"
+        shutil.copy(self.target / "plugins" / "heavy-queue.js", mjs)
+        driver = self.home / "drive.mjs"
+        driver.write_text(
+            "import plugin from './plugin.mjs'\n"
+            "let hook\n"
+            "await plugin.setup({ shell: { hook: async (name, cb) => { hook = { name, cb } } } })\n"
+            "const run = (command, shell, timeout) => { const i = { command, shell, timeout }; hook.cb(i); return i }\n"
+            "console.log(JSON.stringify({ id: plugin.id, name: hook.name,\n"
+            "  heavy: run('npm test', 'C:\\\\Program Files\\\\Git\\\\bin\\\\bash.exe', 120000),\n"
+            "  noLimit: run('npm test', '/bin/bash', 0),\n"
+            "  cheap: run('ls', '/bin/bash', 120000),\n"
+            "  cmd: run('npm test', 'C:\\\\Windows\\\\System32\\\\cmd.exe', 120000) }))\n",
+            encoding="utf-8")
+        result = subprocess.run(["node", str(driver)], capture_output=True, text=True,
+                                timeout=RUN_TIMEOUT)
+        self.assertOk(result)
+        out = json.loads(result.stdout)
+        self.assertEqual(out["id"], "agent-workflows-heavy-queue")
+        self.assertEqual(out["name"], "create.before")
+        self.assertIn("heavy.py", out["heavy"]["command"])
+        self.assertEqual(out["heavy"]["timeout"], 600000)
+        self.assertEqual(out["noLimit"]["timeout"], 0)  # 0 = no limit, kept
+        self.assertEqual(out["cheap"], {"command": "ls", "shell": "/bin/bash", "timeout": 120000})
+        self.assertEqual(out["cmd"]["command"], "npm test")  # cmd is not wrapped
+
+    @unittest.skipUnless(shutil.which("node"), "node not installed")
     def test_plugin_is_valid_javascript(self):
         self.assertOk(self.deploy("opencode", self.target))
         mjs = self.home / "plugin.mjs"

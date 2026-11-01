@@ -77,7 +77,7 @@ What each tool gets:
 | Permissions / model | `settings.json` (`model` if chosen) | `config.toml` (user-owned) | `opencode.json`: profile `permission` (`"allow"` = persistent auto mode) and the chosen Lead `model`; other keys kept |
 | Role agents | `agents/<role>.md` (`model:`) | `agents/<role>.toml` (`model`, `developer_instructions`) | `agents/<role>.md` (`mode: subagent`, `model: provider/id`) |
 | Skills | `~/.claude/skills/` (+ `/setup`) | `~/.agents/skills/` | `~/.config/opencode/skills/` (opencode also reads `~/.claude/skills/` and `~/.agents/skills/`, so Claude and Codex skills load too) |
-| Heavy queue | PreToolUse hook merged into `settings.json` (+ a SessionStart hook reporting leftover agent worktrees) | instruction (agents call `heavy.py`); lock dir added to `[sandbox_workspace_write] writable_roots` in `config.toml` | `plugins/heavy-queue.js` |
+| Heavy queue | PreToolUse hook merged into `settings.json` (+ a SessionStart hook reporting leftover agent worktrees) | instruction (agents call `heavy.py`); lock dir added to `[sandbox_workspace_write] writable_roots` in `config.toml` | `plugins/heavy-queue.js` (opencode 2.x plugin: `shell` `create.before` hook; bash and PowerShell shells) |
 | Personal memory | `@~/.agent-memory/MEMORY.md` import (live) | "read `~/.agent-memory/MEMORY.md` at session start" line; memory dir added to `writable_roots` | same instruction line as Codex |
 
 The instructions file is always **rendered** (never symlinked). After editing `core/rules.md`, re-run the deploy.
