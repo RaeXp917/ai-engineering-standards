@@ -35,6 +35,18 @@ Test **observable behavior and contracts**, not implementation details, so tests
 
 Many unit, fewer integration, fewest E2E.
 
+## Test design techniques
+
+Choose the techniques that fit the risk; not every change needs all of them.
+
+- **Equivalence classes:** one test per class of input that behaves the same (valid, each kind of invalid, empty).
+- **Boundary values:** at, just below and just above each limit (0, 1, max, max+1, empty string, max length, unicode).
+- **Decision tables:** every combination of conditions that changes the outcome (role × state × flag).
+- **State transitions:** every allowed transition plus the forbidden ones (e.g. cancel after shipped).
+- **Failure paths:** invalid input, unauthorised and cross-tenant access, timeouts, retries, idempotency; for network or persistence work use the scenarios in [error handling](error-handling-and-resilience.md#testing-failure-paths).
+- **Mutation-oriented assertions:** ask whether a small change to the code (flip a condition, drop a line) would still pass. If it would, the assertion is too weak.
+- **Property-based tests** where justified: parsers, validators, serialisers and pure transforms (round-trip, invariants), using the project's existing library if it has one.
+
 ## Practices
 
 - **Tests are part of "done":** implement → test → verify → then commit on request. Never declare new behavior complete with missing or failing tests.

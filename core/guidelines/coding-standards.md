@@ -19,7 +19,8 @@ editing, understand the established architecture, responsibility boundaries, dat
 and state flow, dependencies, persistence contracts, error handling, public
 interfaces and tests. Identify the owner of the changed behavior first.
 
-Extend a suitable existing abstraction before adding another implementation.
+Extend or reuse the existing owner of a responsibility before adding another
+implementation ([existing code first](#existing-code-first)).
 Create a file or layer only for a distinct responsibility. Keep persistence and
 networking out of screens, components, controllers or ViewModels when the project
 assigns those concerns elsewhere. Preserve dependency direction and business
@@ -43,6 +44,37 @@ Follow existing dependency, naming, formatting and documentation conventions.
 Apply the language-specific guide and security/performance/test guidelines when
 relevant. Do not install extra tools or dependencies without demonstrated need and
 authorization. Release/version actions follow the existing Git guideline.
+
+## Existing code first
+
+Before adding a file, class, interface, DTO, repository, provider, service or any
+other abstraction, find the project's existing owner of that responsibility. Reuse
+or extend it; a separate implementation needs a concrete reason.
+
+1. **Search first.** Look for existing implementations serving the same or a closely
+   related responsibility: the relevant feature package, interfaces and their
+   implementations, DI registrations, tests and recent changes.
+2. **Inspect before reusing.** Read the callers, consumers, contracts, error modes,
+   lifecycle and architectural ownership. An existing implementation is safe to
+   extend only when its contract and layer still fit.
+3. **Prefer extension or reuse.** Add the method, parameter, capability or adapter to
+   the existing owner while it stays cohesive. Reuse an existing implementation
+   instead of wrapping it in a near-identical one.
+4. **Create separately only with a concrete reason:** a different architectural layer
+   or ownership, a security or trust boundary, a distinct lifecycle or state
+   ownership, an incompatible contract, or a readability/testability problem that
+   extending would worsen.
+5. **Don't force unrelated responsibilities together.** Merging unrelated behavior
+   into an existing file or class just to reduce file count is not reuse; a separate
+   unit for a distinct responsibility is correct.
+6. **Consolidate fully.** When merging duplicates, remove the obsolete
+   implementation, its registration or binding, imports, tests and references. Never
+   leave a shim or a second code path behind.
+
+Before writing a new abstraction, answer:
+**"Why can this not be implemented cleanly in the project's existing code?"**
+If the answer is not concrete, extend what exists. Correct architectural judgment
+matters more than minimizing file count.
 
 ## Naming & clarity
 

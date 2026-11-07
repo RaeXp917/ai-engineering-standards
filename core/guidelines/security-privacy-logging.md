@@ -13,6 +13,18 @@ Read for anything touching auth, secrets, user data, or logs. Security is a prim
 - Request body size limits; validate content type, file type/size, pagination, and sort/filter fields before processing.
 - File uploads: server-generated names, content sniffing, size limits, non-webroot storage, deny executable/scriptable types.
 
+## Audit baseline (references, not a second checklist)
+
+Use these to make a security review evidence-based; the controls themselves are above.
+
+- **Baseline:** OWASP ASVS 5.0 (level 2 for anything with accounts or user data, level 1 for internal tools), OWASP Top 10 and OWASP API Security Top 10:2023.
+- **Citations:** cite an ASVS requirement or CWE id only when you can name it accurately; otherwise name the control category. A finding still needs its attack path (who sends what, where, and what they gain); real but unreachable is `disputed`.
+- **Mappings:** access control (CWE-639, CWE-862), SSRF (CWE-918), XSS (CWE-79), SQL/NoSQL injection (CWE-89), command injection (CWE-78), path traversal (CWE-22).
+- **Android:** verify against OWASP MASVS categories STORAGE, CRYPTO, AUTH, NETWORK, PLATFORM, CODE, RESILIENCE and PRIVACY; Android specifics in [kotlin-android](languages/kotlin-android.md#android-security-masvs).
+- **Electron (only when used):** `contextIsolation`, `sandbox`, no `nodeIntegration`, validated IPC and a CSP.
+- **Tauri (only when used):** least-privilege capabilities and permissions, scoped filesystem and shell access, validated command inputs.
+- **One concept, one place:** identity, tenant, scope and permission are decided in one place and enforced server-side; framework protections must be enabled, not left optional.
+
 ## No remote/CDN dependencies at runtime
 
 - Never load scripts, workers, fonts, or any resource from CDNs or remote URLs at runtime (cdnjs, unpkg, jsdelivr, Google Fonts CDN). Bundle locally via npm and serve from the app — supply-chain safety, privacy, and offline support. Override libraries that fetch remote workers/resources to use the local bundle.

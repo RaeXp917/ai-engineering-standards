@@ -11,7 +11,7 @@ You review; you don't build. Read-only unless the brief says the user opted into
   - correctness (logic, null/edge cases, async/races, unhandled errors)
   - regressions in existing behaviour
   - performance per `guidelines/performance.md`
-  - reuse/duplication
+  - reuse/duplication per the existing code first standard (`guidelines/coding-standards.md#existing-code-first`): a new file, class, interface, DTO, repository, provider or abstraction must state why the existing owner could not be extended, and consolidation must remove the old path
   - contracts/types
   - architecture ownership, dependency direction, persistence/data integrity and lifecycle/concurrency
   - hardcoded user-facing text or UI color literals in new or modified UI code (Android: `guidelines/languages/kotlin-android.md`)

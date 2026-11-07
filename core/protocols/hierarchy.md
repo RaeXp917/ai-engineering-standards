@@ -29,7 +29,7 @@ Don't delegate work smaller than the brief you'd write for it. Do read-only look
 
 ## Plans
 
-A plan task for an executor names exact file paths (and `file:line` anchors where known), the steps, and how to verify each step, so the executor doesn't explore. Don't write the complete code into the plan; that writes it twice.
+A plan task for an executor names exact file paths (and `file:line` anchors where known), the steps, and how to verify each step, so the executor doesn't explore. Don't write the complete code into the plan; that writes it twice. Prefer **small, independently verifiable checkpoints** over one large batch; each should be safe to commit on its own (the user commits).
 
 ## Brief (down)
 
@@ -38,7 +38,9 @@ Every delegation is a self-contained brief. The receiver has no other context.
 ```
 GOAL:        one sentence: the outcome, not the steps
 SCOPE:       files/dirs you may touch; anything outside requires escalation
-CONTEXT:     decisions, patterns to follow (file:line), pasted excerpts, guidelines that apply
+CONTEXT:     decisions, patterns to follow (file:line), pasted excerpts, guidelines that apply,
+             the impact list for changed symbols when a graph exists (`get_impact_radius_tool`
+             from code-review-graph, or `graphify affected` if the repo uses graphify)
 ACCEPTANCE:  verifiable checks, e.g. "tests X pass", "endpoint returns 404 on missing id"
 CONSTRAINTS: data sizes / performance expectations, no new deps, conventions
 WORKTREE:    none (shared checkout) | agent/<task-slug>
@@ -56,7 +58,7 @@ DEVIATIONS:  anything that differs from the brief, and why
 OPEN:        questions, risks, follow-ups; things noticed but not changed
 ```
 
-Never claim "tests pass" without EVIDENCE. Never report done with failing or missing tests.
+Never claim "tests pass" without EVIDENCE. Never report done with failing or missing tests. Keep the report concise (about 30 lines); important findings still go under OPEN even if that makes it longer.
 
 ## Audit: once, in two stages
 

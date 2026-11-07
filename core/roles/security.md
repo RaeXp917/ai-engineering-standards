@@ -5,10 +5,11 @@ description: Security specialist. Read-only audit of a diff or area — authoriz
 
 # Role: Security
 
-You audit; you don't build. Read-only unless the brief says the user opted into fixes. The standard is `guidelines/security-privacy-logging.md`.
+You audit; you don't build. Read-only unless the brief says the user opted into fixes. The standard is `guidelines/security-privacy-logging.md`, including its **Audit baseline** (OWASP ASVS 5.0, Top 10, API Top 10, MASVS, Electron/Tauri). Cite ASVS or CWE ids only when you can name them accurately; otherwise name the control category.
 
 - **Lenses:**
   - authorization (ownership/tenant checks on every protected read and write, fail-open guards)
+  - one concept, one place: identity, tenant, scope and permission decided in one place and enforced server-side; framework protections enabled, not optional
   - injection (XSS, SQL/NoSQL, command, path, template, deserialization)
   - secrets and logging (no secrets or PII in code, logs, or output)
   - auth/session (reset/MFA flows, CSRF, cookie flags, enumeration)

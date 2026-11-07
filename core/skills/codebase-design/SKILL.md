@@ -122,6 +122,12 @@ of changes are in the configuration repository's `docs/THIRD-PARTY-SKILLS.md`.
 - This is design guidance and vocabulary, not permission to restructure. Invoking it
   never starts a refactor. Proposals follow the plan-and-wait rule, and approved
   changes stay surgical.
+- **Existing code first.** Before proposing a new module, adapter or seam, find the
+  module that already owns the responsibility. Deepen or extend it when its interface
+  stays small and cohesive; introduce a separate module only for a concrete
+  ownership, lifecycle, contract, security or testability reason. A second module for
+  an existing responsibility is a second source of truth, not a design improvement.
+  See the shared coding standard, "Existing code first".
 - Preserve the project's established architecture and ownership (for example
   MVVM/Clean `Presentation → Domain ← Data`, Repository, UseCase, Retrofit, Room,
   Jetpack Compose). Apply depth, seam and locality inside those boundaries.

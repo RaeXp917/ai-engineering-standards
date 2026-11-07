@@ -25,7 +25,7 @@ Generic output ("AI slop": purple gradients, default Inter, centered card grids,
 - Handle every state: loading, empty, error, success, and offline/slow-network.
 - **Right-align all numeric values** in tables, lists, and number fields (financial readability).
 - Minimize input and clicks: auto-calculate derivable fields (e.g. fill `total` when `quantity` and `price` are set). Don't make users compute what the system can.
-- Accessibility: semantic HTML first, then ARIA. Visible focus states, explicit labels, keyboard navigation for every interactive element, WCAG-friendly contrast.
+- Accessibility: **web, WCAG 2.2 AA** — semantic HTML first, then ARIA; visible focus, explicit labels, keyboard navigation, contrast (1.4.3), focus not obscured (2.4.11), target size (2.5.8). **Android/Compose, native practices** — `contentDescription`/semantics, TalkBack order, 48dp touch targets, font scaling, contrast, no color-only meaning; do not paste web-only requirements into Compose.
 
 ## Styling
 
