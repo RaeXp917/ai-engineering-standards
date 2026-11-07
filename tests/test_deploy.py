@@ -99,6 +99,8 @@ class ClaudeCodeDeployTests(DeployCase):
             self.assertTrue((self.target / rel).exists(), rel)
         for name in deploy.BIN_SCRIPTS:
             self.assertTrue((self.home / ".agent-workflows" / "bin" / name).exists(), name)
+        # Claude-only adapter helper, deployed through the adapter's bin/ directory.
+        self.assertTrue((self.home / ".agent-workflows" / "bin" / "session_cost.py").exists())
 
     def test_session_start_hook_reports_leftover_worktrees(self):
         self.assertOk(self.deploy("claude-code", self.target))
@@ -277,6 +279,8 @@ class CodexDeployTests(DeployCase):
         self.assertFalse((self.target / "skills" / "setup").exists())  # Claude-only skill
         self.assertFalse((self.target / "settings.json").exists())
         self.assertTrue((self.home / ".agent-workflows" / "bin" / "heavy.py").exists())
+        # The session-log reader is Claude Code only; Codex must not receive it.
+        self.assertFalse((self.home / ".agent-workflows" / "bin" / "session_cost.py").exists())
 
 
     def _lock_dir(self):

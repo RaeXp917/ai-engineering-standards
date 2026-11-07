@@ -37,7 +37,7 @@ To see what changed upstream since then:
 | `core/skills/` | Harness-neutral skills (`engineering-git-commits`; vendored: `ionic-capacitor`, `diagnosing-bugs`, `codebase-design`, `two-axis-code-review`, `graph-*` from code-review-graph) |
 | `docs/THIRD-PARTY-SKILLS.md` | Provenance registry for every vendored external skill |
 | `core/bin/` | `heavy.py` (heavy-command queue) + `heavy_parsers.py` (output summaries) · `worktrees.py` (agent worktree list/apply/clean). Python stdlib only |
-| `adapters/claude-code/` | Claude-only extras: the `/setup` skill |
+| `adapters/claude-code/` | Claude-only extras: the `/setup` skill and `bin/session_cost.py` (local token use per session and agent; no telemetry) |
 | `adapters/opencode/` | opencode plugin that routes heavy commands to the queue · `models/<model-id>.md` notes appended to `AGENTS.md` for that Lead model (e.g. DeepSeek V4.1 Flash) |
 | `profiles/*.toml` | Role → model defaults and `max_parallel`: `claude`, `openai` (Codex), `opencode`, `local` |
 | `deploy.py` | Renders and installs everything for one tool |
@@ -132,6 +132,16 @@ python3 ~/.agent-workflows/bin/heavy.py run --shell bash -- "npm test"        # 
 | `HEAVY_RAW` | unset | `1` = raw output, no summary |
 
 Claude Code: the hook rewrites matching `Bash`/`PowerShell` commands. Normal permission prompts still apply to the rewritten command.
+
+## Where the tokens go (Claude Code)
+
+```sh
+python ~/.agent-workflows/bin/session_cost.py                     # last 10 sessions, all projects
+python ~/.agent-workflows/bin/session_cost.py --project myapp --last 3
+python ~/.agent-workflows/bin/session_cost.py --session <id> --json
+```
+
+Per session and per agent: turns, the first call's context size (the fixed cost every session pays), fresh input, cache writes and reads, output, and which tools' results filled the context. `in-equiv` applies API price ratios to make sessions comparable; it is a relative estimate, **not** subscription usage. It reads local logs only (`~/.claude/projects`) and sends nothing. A Codex equivalent is not included yet.
 
 ## Agent worktrees
 

@@ -228,6 +228,31 @@ are deliberately not used.
   `opencode mcp list` report it connected; `codex mcp list` shows it enabled (no
   live health check there).
 
+## session_cost (Claude Code adapter)
+
+A read-only token-use reporter for local Claude Code session logs.
+
+- **Author:** GeorgeGento (agentic-coding-kit, the upstream this repository forks from)
+- **Repository:** https://github.com/GeorgeGento/agentic-coding-kit
+- **Upstream source:** `adapters/claude-code/bin/session_cost.py` at commit
+  `187d7f78403d02c949ffe302b939f5be39a88c95` (2026-11-05)
+- **License:** same upstream project this repository forks from; the upstream
+  repository carries no separate LICENSE file.
+- **Imported:** 2026-11-07
+- **Local path:** `adapters/claude-code/bin/session_cost.py`; deployed to
+  `~/.agent-workflows/bin/session_cost.py` for Claude Code only.
+- **Why adopted:** per-session and per-subagent token visibility (turns, fixed
+  context, fresh/cache input, output, a relative input-equivalent number, and the
+  tools that filled the context) from local logs, with no telemetry. Used to measure
+  whether a rule change helped.
+- **Adapted:** docstring provenance and an explicit note that `input_equivalent` is
+  a relative estimate, not subscription usage. Everything else matches upstream.
+  Tests are local: `tests/test_session_cost.py`.
+- **Status:** Installed / Verified by focused unit tests and a read-only run against
+  the local Claude logs (2026-11-07).
+- **Update check:** compare the adapter file against upstream `main`; re-apply the
+  header note and the tests.
+
 ## Checking for upstream updates
 
 Use a scratch clone, never this repository:
