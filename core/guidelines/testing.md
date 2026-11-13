@@ -51,6 +51,7 @@ Choose the techniques that fit the risk; not every change needs all of them.
 
 - **Tests are part of "done":** implement → test → verify → then commit on request. Never declare new behavior complete with missing or failing tests.
 - **Deterministic only:** no reliance on real wall-clock time, randomness, network, or test order. Fake the clock, seed randomness, mock external services, isolate state between tests (fresh fixtures, no shared mutable state).
+- **Tests leave no trace.** Remove every temp file or directory, test database, temporary process and port, background worker and open handle the test or helper creates, on pass or fail. Delete only resources the test owns, under a unique per-package prefix — never clear a shared temp directory or another process's files. Prefer the runner's teardown/fixtures; if an open handle keeps the run alive, close it at the source instead of masking it with a force-exit flag. Keep cleanup parallel-safe (unique names, no shared mutable state); do not serialise the suite to avoid it.
 - **Name by behavior** ("returns 401 when token missing"); arrange–act–assert; keep each test focused.
 - **Realistic fake data only** — never real PII or production data in fixtures (see [security](security-privacy-logging.md)).
 - Run the suite before pushing; never push failing tests (see [git-and-versioning](git-and-versioning.md)).
