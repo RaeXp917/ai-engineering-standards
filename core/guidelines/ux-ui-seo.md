@@ -14,9 +14,33 @@ Generic output ("AI slop": purple gradients, default Inter, centered card grids,
   - **Motion:** what moves, why, durations and easings (see [motion-3d](motion-3d.md)).
   - **Signature moment:** the one thing that makes this screen memorable.
 
-  In an existing product, the brief is mostly "follow the design system". Only list what's new.
+  In an existing product, the brief is mostly "follow the design system". Only list what's new. Reuse a standing project brief when one exists (e.g. `docs/design-brief.md` or the design-system doc); create one only when the user asks.
 - **Respect the existing brand and kit.** A brief extends the design system; it never forks it. If the brief needs a new primitive, add it to the kit.
-- **Look, compare, iterate.** After building, screenshot the screen at 390px, ~768px, and desktop (dark mode, where it exists, in its own round), look at the images, and compare them against the brief: hierarchy, spacing rhythm, alignment, type, contrast, and the signature moment. Fix what's off, then re-shoot. Cap it at about 3 screenshots per round and 3 rounds; each image costs tokens. Write screenshots to `.output/screenshots/` (e.g. `npx playwright screenshot --viewport-size=390,844 <url> .output/screenshots/x-390.png`). Desktop and mobile apps: see [ui-testing-platforms](ui-testing-platforms.md).
+- **Look, compare, iterate.** After building, screenshot the screen at 390px, ~768px, and desktop (dark mode, where it exists, in its own round), look at the images, and compare them against the brief: hierarchy, spacing rhythm, alignment, type, contrast, and the signature moment. Fix what's off, then re-shoot. Cap it at about 3 screenshots per round and 3 rounds; each image costs tokens. Tick both checklists below before calling UI work done; the `ui-ux` reviewer checks the same lists. Write screenshots to `.output/screenshots/` (e.g. `npx playwright screenshot --viewport-size=390,844 <url> .output/screenshots/x-390.png`). Desktop and mobile apps: see [ui-testing-platforms](ui-testing-platforms.md).
+
+### Anti-slop checklist
+
+A miss is a finding unless the brief asks for it:
+
+- Gradients, glows or gradient text beyond the one signature element.
+- A font, colour, radius, shadow or spacing value outside the design-system tokens; on Android, hardcoded text or colour instead of resources and theme.
+- Everything in cards, or a centred card grid where a list, table or rows read better.
+- More than one primary action per area, or accent colour used for decoration instead of meaning.
+- Borders and shadows stacked to separate the same thing twice, or shadow on every surface.
+- The same fade or slide on every element, or motion without a job.
+- Emoji as icons, mixed icon sets or stroke widths, or a custom-drawn control where the platform component fits (Material 3 on Android).
+- Filler copy: marketing tone in an app, labels that restate the heading, raw error text or codes.
+- Flat hierarchy (everything the same size and weight) or spacing off the scale.
+
+### Before handing over
+
+- [ ] Matches the project's design brief and design system; builds from existing kit components, extending the kit only for a genuinely new primitive.
+- [ ] Every state shown: loading, empty, error, success, disabled, offline or slow; long text and long lists checked.
+- [ ] Busy states block duplicate actions (a button cannot submit twice; a running job shows progress).
+- [ ] Keyboard and focus (web): everything reachable, visible focus, logical order, overlays close with ESC; Android: TalkBack order, semantics and back handling.
+- [ ] Contrast meets WCAG AA in light and dark; nothing conveyed by colour alone.
+- [ ] Responsive: web at 390px, ~768px and desktop with no horizontal scroll; Android at compact, medium and expanded window sizes where applicable.
+- [ ] Motion honours the platform's reduced-motion setting; user-facing text comes from i18n or string resources.
 
 ## UX standards
 
