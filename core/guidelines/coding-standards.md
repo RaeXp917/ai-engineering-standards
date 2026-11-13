@@ -76,6 +76,14 @@ Before writing a new abstraction, answer:
 If the answer is not concrete, extend what exists. Correct architectural judgment
 matters more than minimizing file count.
 
+**Pattern evidence.** For a new file, class, interface, provider, DTO, repository,
+service or mechanism, name the established implementation it follows (file/pattern)
+or state the concrete responsibility that makes a separate one necessary. Passing
+tests do not justify a second way of doing the same thing. Follow the pattern that
+is actually correct: if the canonical implementation is wrong or does not fit, say
+why and escalate or propose the correction instead of copying it or silently
+inventing a parallel one.
+
 ## Naming & clarity
 
 - **Meaningful, self-documenting names.** A good identifier beats a comment.

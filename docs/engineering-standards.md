@@ -11,12 +11,13 @@ Lead/Executor/Specialist roles and deployed for both coding clients.
   workflow plus a read-only grammar validator. The Lead applies the standing
   configuration commit/push authorization; the helper never writes Git state.
 - [Coding standards](../core/guidelines/coding-standards.md): architecture ownership,
-  existing-code-first reuse, stack-appropriate boundaries, concurrency, nullability
-  and persistence safety.
+  existing-code-first and pattern-conformance reuse, stack-appropriate boundaries,
+  concurrency, nullability and persistence safety.
 - [Debugging](../core/guidelines/debugging.md): root-cause evidence and concise,
   selectively loaded recurring-defect records with explicit knowledge quality.
-- [Testing and review](../core/guidelines/testing.md): relevant review lenses and
-  evidence levels. Model/effort configuration remains in existing profiles/settings.
+- [Testing and review](../core/guidelines/testing.md): relevant review lenses,
+  evidence levels and scoped test cleanup/isolation. Model/effort configuration
+  remains in existing profiles/settings.
 
 Written guidance influences agent decisions; it is not a hard authorization
 mechanism. The validator enforces syntax only when invoked. It cannot prove

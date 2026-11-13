@@ -28,7 +28,7 @@ Owner: **Lead** (synthesis); readers are executors (read-only brief). Start from
 Owner: **Lead**; finders and verifiers are `reviewer` specialists (escalation for disputed blockers). One module slice and one lens per finder:
 - **correctness**: logic errors, null/edge cases, async/races, unhandled error paths.
 - **performance**: per [performance](../guidelines/performance.md): mergeable passes, lookups inside loops, queries without a serving index, N+1, unbounded reads/caches, sequential independent awaits.
-- **reuse/duplication**: duplicated logic, a shared utility that should have been used, copy-paste drift, and new abstractions that do not justify why the existing owner could not be extended (per [existing code first](../guidelines/coding-standards.md#existing-code-first)).
+- **reuse/duplication and pattern conformance**: duplicated logic, a shared utility that should have been used, copy-paste drift, new abstractions that do not justify why the existing owner could not be extended, and new pieces that ignore the established project pattern without a stated reason (per [existing code first](../guidelines/coding-standards.md#existing-code-first)).
 - **simplification**: over-abstraction, dead code, needless indirection.
 - **contracts/types**: wrong types, `any`, unsafe assertions, public-API traps.
 - **observability**: important workflows without diagnostic logs, unsafe or noisy logs, wrong levels, bypassed project logger (per [diagnostic logging](../guidelines/security-privacy-logging.md#diagnostic-logging)).
@@ -52,7 +52,7 @@ Verifiers refute by **exploitability**: "show the concrete attack path, or refut
 Owner: **Lead**.
 1. **Decompose** into precise tasks with `depends_on`, who builds each (Lead or executor), and acceptance criteria. Record them in `.team/findings.json`. Vague input gets resolved into tasks and confirmed before building.
 2. **Build**: the Lead does small tasks itself; independent tasks go to executors in parallel (within `max_parallel`), with disjoint SCOPE or a worktree. Dependency chains run in order. Significant flows ship with proportional [diagnostic logging](../guidelines/security-privacy-logging.md#diagnostic-logging).
-3. **Audit each** (hierarchy, two stages): spec first, then quality, slice green.
+3. **Audit each** (hierarchy, three stages): spec, pattern conformance when new pieces or mechanisms are involved, then quality; slice green.
 4. **Integrate** in `depends_on` order (worktree diffs applied uncommitted), re-run the full suite, fix regressions, clean up worktrees.
 
 ## test: find gaps, write tests (mutating)

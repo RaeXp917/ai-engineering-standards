@@ -38,9 +38,11 @@ Every delegation is a self-contained brief. The receiver has no other context.
 ```
 GOAL:        one sentence: the outcome, not the steps
 SCOPE:       files/dirs you may touch; anything outside requires escalation
-CONTEXT:     decisions, patterns to follow (file:line), pasted excerpts, guidelines that apply,
+CONTEXT:     decisions, pasted excerpts, guidelines that apply,
              the impact list for changed symbols when a graph exists (`get_impact_radius_tool`
              from code-review-graph, or `graphify affected` if the repo uses graphify)
+PATTERNS:    the canonical implementations to follow for this area (file:line); reuse or extend them;
+             if none fits or the existing pattern looks wrong, escalate — no second way, no invented mechanism
 ACCEPTANCE:  verifiable checks, e.g. "tests X pass", "endpoint returns 404 on missing id"
 CONSTRAINTS: data sizes / performance expectations, no new deps, conventions
 WORKTREE:    none (shared checkout) | agent/<task-slug>
@@ -54,18 +56,20 @@ A brief without ACCEPTANCE is not a brief. If the receiver asks "which files?" o
 STATUS:      done | blocked | escalate
 CHANGES:     files touched + one line each
 EVIDENCE:    the commands run and their heavy-queue summaries
+PATTERNS:    per new piece, the existing file/pattern it follows, or "new: responsibility + why no existing owner fits"
 DEVIATIONS:  anything that differs from the brief, and why
 OPEN:        questions, risks, follow-ups; things noticed but not changed
 ```
 
 Never claim "tests pass" without EVIDENCE. Never report done with failing or missing tests. Keep the report concise (about 30 lines); important findings still go under OPEN even if that makes it longer.
 
-## Audit: once, in two stages
+## Audit: once, in three stages
 
 The executor self-checks with targeted tests. The Lead then audits once:
 
 1. **Spec first.** Every ACCEPTANCE item met, nothing outside SCOPE. On a miss, bounce at once, without a quality pass.
-2. **Quality second.** Read the diff against the guidelines, performance included (merged loops, no lookups inside loops, an index for every new query, no N+1, bounded reads). Re-run only the targeted tests.
+2. **Patterns second (when the scope justifies it).** Read the diff against the brief's PATTERNS and the report's PATTERNS: every new piece follows a named existing implementation, or states the concrete responsibility that justifies a separate one. Passing tests do not excuse an unnecessary parallel implementation; a legitimate new abstraction with a stated reason is fine. Do not require copying a pattern that is wrong — ask for the reason or escalate.
+3. **Quality third.** Read the diff against the guidelines, performance included (merged loops, no lookups inside loops, an index for every new query, no N+1, bounded reads). Re-run only the targeted tests.
 
 **Reject** with a numbered defect list (what, where, why, expected), sent to the **same** agent so it keeps its context. **Max 2 bounces**, each fixing the root cause. After that, do it yourself or hand it to the escalation agent with what was tried.
 
