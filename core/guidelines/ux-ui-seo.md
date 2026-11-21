@@ -27,14 +27,19 @@ A miss is a finding unless the brief asks for it:
 - Everything in cards, or a centred card grid where a list, table or rows read better.
 - More than one primary action per area, or accent colour used for decoration instead of meaning.
 - Borders and shadows stacked to separate the same thing twice, or shadow on every surface.
-- The same fade or slide on every element, or motion without a job.
+- The same fade or slide on every element, or motion without a job. Decorative motion that loops without communicating state (pulse, shimmer, float), animates every property, or stacks several entrances on load is a finding unless the design system uses it deliberately.
 - Emoji as icons, mixed icon sets or stroke widths, or a custom-drawn control where the platform component fits (Material 3 on Android).
-- Filler copy: marketing tone in an app, labels that restate the heading, raw error text or codes.
+- Filler copy: marketing tone in an app, labels that restate the heading, raw error text or codes, exclamation marks, or hype words ("seamless", "unlock", "game-changing") with nothing concrete behind them.
+- Unverified claims presented as fact: statistics, testimonials, metrics, `[X]`/`123,456` placeholders, or a percentage change without its baseline and time frame. Use real data, label a placeholder as a placeholder, or remove it and confirm any claim the user did not supply.
+- Spacing or grouping that reads as accidental: a gap inside a group as large as the gap between groups, or nested corner radii that fight each other.
+- Changes nobody asked for: altered content, features or visual identity during a cleanup, or a generic template layout that ignores the product's established identity. Surface the change and get approval; keep the scope.
+- Decorative effects (glass, grain, neon, extra gradients) that conflict with the existing design system or the approved brief.
 - Flat hierarchy (everything the same size and weight) or spacing off the scale.
 
 ### Before handing over
 
 - [ ] Matches the project's design brief and design system; builds from existing kit components, extending the kit only for a genuinely new primitive.
+- [ ] Identity check: in a new direction, another product's name should not fit the screen unchanged; in an existing product, the screen still reads as that product rather than a generic template.
 - [ ] Every state shown: loading, empty, error, success, disabled, offline or slow; long text and long lists checked.
 - [ ] Busy states block duplicate actions (a button cannot submit twice; a running job shows progress).
 - [ ] Keyboard and focus (web): everything reachable, visible focus, logical order, overlays close with ESC; Android: TalkBack order, semantics and back handling.

@@ -253,6 +253,31 @@ A read-only token-use reporter for local Claude Code session logs.
 - **Update check:** compare the adapter file against upstream `main`; re-apply the
   header note and the tests.
 
+## Paraphrased guidance (not vendored)
+
+Not every borrowed idea ships as a skill. The UI anti-slop checklist in
+[`core/guidelines/ux-ui-seo.md`](../core/guidelines/ux-ui-seo.md) paraphrases a small
+number of review prompts from **unslop**. The skill itself is not installed, and no
+upstream text is copied verbatim.
+
+- **Author:** Damir (`heydamir`)
+- **Repository:** https://github.com/heydamir/unslop
+- **Reviewed revision:** `620163eedb3529d9cd23a3994ed8d287d06f760d` (2026-11-15, `main`)
+- **License:** CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/). Verified
+  through the repository's license metadata on 2026-11-21.
+- **Used for:** context-sensitive review prompts about unverified claims and
+  placeholders, looped decorative motion, spacing and grouping, nested corners,
+  unrequested identity changes, and decorative effects that conflict with the design
+  system.
+- **Changes:** rewritten as short review considerations. The upstream skill's
+  scripts, templates and taste-level numeric rules (font-weight caps, fixed spacing
+  steps, blanket bans on gradients/glass, fixed easings) were deliberately not
+  imported.
+- **Kept out of always-loaded guidance:** no promotional reference or third-party
+  skill dependency was added to agent instructions.
+- **Update check:** if the upstream skill changes, re-read its guidance and
+  re-evaluate only the adapted items above. Never vendor the whole skill.
+
 ## Checking for upstream updates
 
 Use a scratch clone, never this repository:
