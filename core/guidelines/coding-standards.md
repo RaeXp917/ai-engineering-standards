@@ -51,6 +51,17 @@ Before adding a file, class, interface, DTO, repository, provider, service or an
 other abstraction, find the project's existing owner of that responsibility. Reuse
 or extend it; a separate implementation needs a concrete reason.
 
+**Decide in this order before writing code:** is the code needed at all (remove or
+configure instead)? → does the codebase already provide it (search before adding a
+parser, table or allow-list; reuse or promote the existing owner)? → does the
+language standard library or platform/framework provide it? → does an
+already-installed dependency provide it? → only then write the minimum clear
+implementation. This prefers less unnecessary code, not less correct code: never
+cut validation, security, accessibility, error handling or required tests, never
+add a dependency merely to avoid a small clear implementation, and never merge
+unrelated responsibilities. A Repository interface, UseCase or security boundary
+the architecture requires still belongs there.
+
 1. **Search first.** Look for existing implementations serving the same or a closely
    related responsibility: the relevant feature package, interfaces and their
    implementations, DI registrations, tests and recent changes.
