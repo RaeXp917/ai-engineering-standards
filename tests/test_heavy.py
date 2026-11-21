@@ -351,6 +351,23 @@ class RunTests(unittest.TestCase):
         out, _ = proc.communicate(timeout=RUN_TIMEOUT)
         self.assertIn("held=1", out)
 
+    def test_backslashes_reach_shell_unchanged(self):
+        # Regression: on Windows, `bash -c <command>` went through list2cmdline and
+        # MSYS argv parsing, which halved backslashes (C:\\Users -> C:\Users).
+        proc = self._spawn(r"""printf '%s|' 'C:\\Users\\x' "a\\b" 'q"d'""")
+        out, err = proc.communicate(timeout=RUN_TIMEOUT)
+        self.assertEqual(proc.returncode, 0, err)
+        self.assertEqual(out, r'C:\\Users\\x|a\b|q"d|')
+
+    def test_backslashes_survive_python_one_liners_and_metacharacters(self):
+        code = "print('C:\\\\Users\\\\file.txt')"
+        command = (self._python_command(code) + "; "
+                   "printf '%s|' 'a && b' '$HOME' 'x;y' 'p|q'")
+        proc = self._spawn(command)
+        out, err = proc.communicate(timeout=RUN_TIMEOUT)
+        self.assertEqual(proc.returncode, 0, err)
+        self.assertEqual(out, "C:\\Users\\file.txt\na && b|$HOME|x;y|p|q|")
+
     def test_bash_wrapped_command_keeps_double_quotes(self):
         """End to end: the hook's wrapped command, executed by bash, sees the exact args."""
         wrapped = heavy.wrap_command("Bash", "echo \"a  b\" 'c\"d'")
