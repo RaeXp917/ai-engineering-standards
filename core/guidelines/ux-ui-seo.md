@@ -25,7 +25,7 @@ A miss is a finding unless the brief asks for it:
 - Gradients, glows or gradient text beyond the one signature element.
 - A font, colour, radius, shadow or spacing value outside the design-system tokens; on Android, hardcoded text or colour instead of resources and theme.
 - Everything in cards, or a centred card grid where a list, table or rows read better.
-- More than one primary action per area, or accent colour used for decoration instead of meaning.
+- More than one primary action per area, or a colour with no role: every colour maps to one meaning in the design system or brief — primary or secondary action, status or severity, selected/active/disabled, a neutral surface, or deliberate brand emphasis — never decoration for variety. Brand colours, illustration and artwork are not findings.
 - Borders and shadows stacked to separate the same thing twice, or shadow on every surface.
 - The same fade or slide on every element, or motion without a job. Decorative motion that loops without communicating state (pulse, shimmer, float), animates every property, or stacks several entrances on load is a finding unless the design system uses it deliberately.
 - Emoji as icons, mixed icon sets or stroke widths, or a custom-drawn control where the platform component fits (Material 3 on Android).
