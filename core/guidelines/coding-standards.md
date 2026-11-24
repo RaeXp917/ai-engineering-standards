@@ -95,6 +95,16 @@ is actually correct: if the canonical implementation is wrong or does not fit, s
 why and escalate or propose the correction instead of copying it or silently
 inventing a parallel one.
 
+## Usage and blast radius
+
+- **Search textually before changing a shared symbol.** Before renaming, removing or changing the signature of a public symbol, type, endpoint, route, preference key or DTO field, search the repository for it as a whole word (`git grep -n -w -F <name>`). It is complete by design: it may over-report comments and same-named symbols, but it never misses a textual occurrence. Search the other spellings too — `snake_case` in JSON or a backend field, `camelCase` in Kotlin or TypeScript, `kebab-case` in a route or feature flag — and treat zero hits as unused only when the name is not built at runtime.
+- **A graph is a map, not a completeness proof.** Code graphs and impact-radius tools (the `graph-*` skills) are good at inferred callers, imports and flows, but name-based linking misses re-exports, dynamic names, reflection, DI wiring and cross-language contracts. Use the graph to decide where to look, then confirm the hits textually and by reading the files.
+
+## Size and complexity
+
+- **Judge by responsibility, not by a number.** Split a function that does more than one thing, needs a comment to follow, or does not fit on one screen; split a file that holds unrelated concerns. A long linear single-purpose block (a parser, a mapping table) is fine.
+- **Measure with the project's own linter, and propose before imposing.** Use the size or complexity rules the project already runs (ESLint, detekt `LongMethod` / `CyclomaticComplexMethod`, ruff `C901`, clippy `too_many_lines`); Kotlin has no automated route outside detekt, and only where the project runs it. Never add a universal limit, lint dependency, baseline file or suppression the project did not ask for. For an existing codebase, propose a threshold near its 95th percentile, and never raise a limit or grow a baseline to make a gate green.
+
 ## Naming & clarity
 
 - **Meaningful, self-documenting names.** A good identifier beats a comment.
