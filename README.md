@@ -19,11 +19,21 @@ One source in `core/` is rendered for each tool by `deploy.py`. Works on Windows
 Forked from https://github.com/GeorgeGento/agentic-coding-kit. Last upstream commit
 we forked or synced from (update this whenever upstream changes are merged):
 
-- **Commit:** `e3bd7d86454b678ca36328232b40627097c8db48` (2026-10-25)
-- **Message:** `feat!: flat roles, lean context, heavy-output summaries and worktree cleanup`
+- **Commit:** `986fd7a82cece0d17e1fbb9b3d655914da6893e5` (2026-11-22)
+- **Message:** `feat(core): every colour needs a role in the anti-slop checklist`
+
+Reviewed there and deliberately not imported (2026-11-24):
+
+- `core/bin/refs.py`, `core/bin/codegraph.py` and `navigating-code.md`: whole-word usage search
+  and graph orientation are already covered by plain `git grep` and the `graph-*` skills. The
+  rule lives in [coding standards](core/guidelines/coding-standards.md#usage-and-blast-radius).
+- `core/skills/code-guardrails/` and `core/bin/guardrails.py`: automated measurement covers
+  ESLint, Ruff and Clippy only; Kotlin is a manual detekt workflow. The policy lives in
+  [coding standards](core/guidelines/coding-standards.md#size-and-complexity).
+- Upstream's MIT `LICENSE` file: this repository's own licensing stands.
 
 To see what changed upstream since then:
-`git fetch https://github.com/GeorgeGento/agentic-coding-kit main && git log --oneline e3bd7d8..FETCH_HEAD`
+`git fetch https://github.com/GeorgeGento/agentic-coding-kit main && git log --oneline 986fd7a..FETCH_HEAD`
 
 ## Layout
 
