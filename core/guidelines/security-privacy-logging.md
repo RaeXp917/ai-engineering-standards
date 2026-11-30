@@ -73,7 +73,7 @@ Logs are a diagnostic tool for the developers who maintain and test the app, not
   - *Sync and background work:* start and trigger, scope selected, batch progress, received / inserted / updated / skipped / rejected counts, completion, total duration, failed stage and retry behavior.
   - *Persistence:* transaction and migration outcomes, diagnostically significant empty results, consistency failures, recovery and fallback paths, critical state transitions.
   - *Lifecycle and state:* important transitions, initialization failures, relevant config changes, job start and completion, cancellation and retry, unexpected navigation or state inconsistencies.
-- **Not logged:** every line, recomposition, Flow emission or UI event; whole payloads; every database row or catalog item (log aggregates and batch progress); high-frequency sensor values without a specific need; anything in the never-log list above.
+- **Not logged:** every line, recomposition, Flow emission or UI event; whole payloads in your own diagnostic logs (the HTTP client's Debug body log below is the exception); every database row or catalog item (log aggregates and batch progress); high-frequency sensor values without a specific need; anything in the never-log list above.
 - **Levels:** DEBUG for detailed development diagnostics, disabled or gated outside development builds; INFO for operational milestones; WARN for unexpected but recoverable conditions; ERROR for failed operations that need investigation. Normal events are not warnings.
 - **Format:** a consistent tag, a phase and `key=value` context, e.g. `OFFLINE_SYNC | COMPLETE | uploaded=11 | failed=1 | durationMs=940`. Never `here`, `test`, `reached this method` or `something failed`. Use a safe correlation ID only when it traces one operation across layers; never invent identifiers. Log each event once, in the layer that has the context, not again in every layer it passes.
 - **Reuse the project's mechanism:** its logger or wrapper and its existing tags and categories; keep tags and event names centralized per project convention. Add a logging library only when the project has none and the need is real. Framework-independent domain code logs through an existing port or abstraction, never a platform API.
@@ -82,6 +82,16 @@ Logs are a diagnostic tool for the developers who maintain and test the app, not
 - **Truth:** never invent counts, timings or outcomes in examples, logs or reports. Logs complement tests and verification; they never replace them.
 - **Failures:** log an important failure once, where it is handled: stage, exception category, safe context, retryable or not, recovery taken, final outcome, with the stack trace at that boundary. Logging never replaces handling ([error handling](error-handling-and-resilience.md#logging-failures)).
 - **Investigation logs** are temporary and removed after diagnosis (see [debugging](debugging.md)). Keep only logs with lasting diagnostic value, rewritten to the project's tag and level.
+
+## HTTP logging
+
+A permanent requirement of the user: developers must always see the real HTTP traffic in Debug builds.
+
+- **What stays visible:** every request actually sent (GET, POST, PUT, PATCH, DELETE) with its full URL and query, request and response JSON bodies, HTTP status, duration, backend error bodies, and connection failures and timeouts.
+- **Mechanism:** the HTTP client's standard logging (Android: OkHttp `HttpLoggingInterceptor` at `BODY` with its default logger), installed once on the shared client so every current and future endpoint inherits it. Reuse the project's existing interceptor; no custom logging framework, per-call summary lines or diagnostic layer that repeats or replaces it.
+- **Security:** body logging only in Debug builds (Release `NONE` or the project's equivalent). Redact credentials, not the traffic: `Authorization`, API-key and cookie headers, and password/token/secret/key values in bodies (a minimal redaction on the default logger is enough).
+- **Calls refused locally:** a request never dispatched gets one concise log line where it is refused; never fabricate an HTTP response or status for it.
+- **Never without explicit approval:** removing it, lowering its level (e.g. `BODY` → `HEADERS`), replacing it with summaries, or bypassing it with another client — including during migrations, refactors and client consolidation. Reviews treat such a change as a blocker. Project docs that describe the network layer record this rule.
 
 ## Scripts against real databases
 

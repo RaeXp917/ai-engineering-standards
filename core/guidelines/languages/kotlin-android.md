@@ -114,6 +114,7 @@ The shared standard is [diagnostic logging](../security-privacy-logging.md#diagn
 - Reuse the project's existing tags and categories (for example `PAGING`, `OFFLINE`, `SYNC_CHECK`, `API_CHECK`) instead of a competing naming scheme. Centralize repeated tags and event names (for example a `LogTags` object) when the project does so.
 - Developer log messages are not user-facing text: they stay out of `strings.xml`. The no-hardcoded-UI rule above is unchanged.
 - Gate DEBUG and VERBOSE output to debug builds (`BuildConfig.DEBUG` or the logger's tree setup). Never log per recomposition, per Flow emission or per catalog item.
+- HTTP ([HTTP logging](../security-privacy-logging.md#http-logging)): every Retrofit/OkHttp client keeps `HttpLoggingInterceptor` at `Level.BODY` when `BuildConfig.DEBUG` (else `NONE`), with `redactHeader(...)` for credential headers and body credentials redacted. Never lower it to `HEADERS`/`BASIC`, drop it from a new or merged client, or replace it with custom logs without the user's explicit approval.
 
 Illustrative format for a product sync (not real output; pick metrics from the actual implementation and never invent values):
 
