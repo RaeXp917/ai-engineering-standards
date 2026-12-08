@@ -23,6 +23,7 @@ The user's own memory lives in `{{MEMORY_DIR}}`. It is shared by every tool and 
 {{MEMORY_INDEX}}
 
 - **Saving:** when something is worth remembering, prompt the user (structured question if the harness has one): **global** (about the user and how they work: preferences, corrections, habits) or **this project** (about this codebase). Recommend one. Global → one fact per file at `{{MEMORY_DIR}}/<slug>.md` with frontmatter (`name`, `description`, `type`: user | feedback | reference), plus a one-line pointer in `MEMORY.md`. Project → the tool's native project memory or the repo's docs.
+- **Corrections should become checks.** When the user corrects a recurring behavior, also check whether an existing test, lint rule, architecture check or deploy test can catch the actual defect (not the wording of an instruction) and propose it; never a new checker per observation. Otherwise the rule lives in its authoritative guideline.
 - Update an existing entry instead of adding a duplicate; delete entries that turn out wrong. If a project memory turns up in a second project, propose promoting it to global.
 - Never store secrets, tokens, or other people's PII in memory.
 - These rules override any tool default that saves every memory per project.
