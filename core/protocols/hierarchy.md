@@ -45,6 +45,8 @@ PATTERNS:    the canonical implementations to follow for this area (file:line); 
              if none fits or the existing pattern looks wrong, escalate — no second way, no invented mechanism
 ACCEPTANCE:  verifiable checks, e.g. "tests X pass", "endpoint returns 404 on missing id"
 CONSTRAINTS: data sizes / performance expectations, no new deps, conventions
+EXCLUDE:     optional: areas not to explore (e.g. a legacy module the task doesn't touch); only when it
+             saves real exploration, never to hide a dependency, consumer or security concern
 WORKTREE:    none (shared checkout) | agent/<task-slug>
 ```
 
