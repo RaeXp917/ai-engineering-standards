@@ -103,6 +103,7 @@ inventing a parallel one.
 ## Usage and blast radius
 
 - **Search textually before changing a shared symbol.** Before renaming, removing or changing the signature of a public symbol, type, endpoint, route, preference key or DTO field, search the repository for it as a whole word (`git grep -n -w -F <name>`). It is complete by design: it may over-report comments and same-named symbols, but it never misses a textual occurrence. Search the other spellings too — `snake_case` in JSON or a backend field, `camelCase` in Kotlin or TypeScript, `kebab-case` in a route or feature flag — and treat zero hits as unused only when the name is not built at runtime.
+- **Moving, renaming or deleting a source file** follows the same search for its path and module name: imports, build and CI scripts, tooling config, generated and reflection-based references. Check that the destination holds no conflicting work and that the new name does not collide case-insensitively (Windows, macOS). Prefer a version-controlled move (`git mv`) over copy-and-delete; remove a superseded file only after its replacement is wired in and verified.
 - **A graph is a map, not a completeness proof.** Code graphs and impact-radius tools (the `graph-*` skills) are good at inferred callers, imports and flows, but name-based linking misses re-exports, dynamic names, reflection, DI wiring and cross-language contracts. Use the graph to decide where to look, then confirm the hits textually and by reading the files.
 
 ## Size and complexity

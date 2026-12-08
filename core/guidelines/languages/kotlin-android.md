@@ -16,6 +16,8 @@ The shared policy is [existing code first](../coding-standards.md#existing-code-
 
 Check who owns the state and the data, which layer already exposes the operation, and whether an existing contract can be extended without breaking its consumers. Extend the existing owner when it keeps the single responsibility. Add a separate implementation only for a concrete requirement: a different state or lifecycle scope, a security or trust boundary, an incompatible contract, or a readability/testability problem that extension would worsen. Do not merge unrelated responsibilities into one file just to avoid a new one. When consolidating, remove the obsolete implementation, its DI binding, imports and tests.
 
+Moving or renaming a Kotlin file or class also moves its `package` declaration and every import, and it can break references the compiler does not see: fully qualified names in `AndroidManifest.xml`, navigation graphs and XML layouts, R8/ProGuard keep rules, reflection and serialization names, and Hilt/Room generated code. Moving it between Gradle modules changes the module dependencies and visibility (`internal`). Renaming a resource renames its `R.` and `@type/` references in every module and source set.
+
 Preserve MVVM/Clean: `Presentation → Domain ← Data`. A documented project-specific architecture or deliberate contract wins over this default; state the reason in the change.
 
 ## No hardcoded UI text or colors
