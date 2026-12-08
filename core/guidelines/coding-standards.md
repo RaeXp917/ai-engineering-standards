@@ -67,7 +67,12 @@ the architecture requires still belongs there.
    implementations, DI registrations, tests and recent changes.
 2. **Inspect before reusing.** Read the callers, consumers, contracts, error modes,
    lifecycle and architectural ownership. An existing implementation is safe to
-   extend only when its contract and layer still fit.
+   extend only when its contract and layer still fit. Existing is not the same as
+   active: from real references, DI/runtime wiring and the project's contracts,
+   classify it as **live** (wired into the active path), **leftover** (superseded
+   but still present) or **ghost** (unreferenced, unfinished or documented only).
+   Extend the live owner; never build on a leftover or ghost one, and delete either
+   only when cleanup is in scope.
 3. **Prefer extension or reuse.** Add the method, parameter, capability or adapter to
    the existing owner while it stays cohesive. Reuse an existing implementation
    instead of wrapping it in a near-identical one.
