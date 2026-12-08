@@ -41,6 +41,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import posixpath
 import re
 import shutil
 import sys
@@ -98,6 +99,8 @@ CODEX_SANDBOX_HEADER = re.compile(rf"^\[{CODEX_SANDBOX_TABLE}\][ \t]*(#.*)?$", r
 INLINE_WRITABLE_ROOTS = re.compile(
     r"^[ \t]*writable_roots[ \t]*=[ \t]*\[(?P<inner>[^\n\]]*)\][ \t]*(#.*)?$", re.MULTILINE)
 RELATIVE_LINK = re.compile(r"\]\((guidelines|protocols|roles)/")
+# A relative .md link: not a URL, anchor, absolute or drive path; optional #fragment kept apart.
+INLINED_RELATIVE_LINK = re.compile(r"\]\((?![a-zA-Z][\w+.-]*:|[#/])([^)\s#]+\.md)(#[^)\s]*)?\)")
 
 
 @dataclass(frozen=True)
@@ -192,6 +195,18 @@ def absolutize_links(text: str, root: Path) -> str:
     return text.replace("](README.md)", f"]({root.as_posix()}/README.md)")
 
 
+def anchor_inlined_links(text: str, base: Path) -> str:
+    """Resolve an inlined file's own relative links against its deployed folder.
+
+    Inlined into the instructions file, `languages/README.md` from
+    guidelines/coding-standards.md would otherwise point at the config root.
+    """
+    def anchor(match: re.Match) -> str:
+        path, anchor_part = match.group(1), match.group(2) or ""
+        return f"]({posixpath.normpath(f'{base.as_posix()}/{path}')}{anchor_part})"
+    return INLINED_RELATIVE_LINK.sub(anchor, text)
+
+
 def render_instructions(tool: Tool, rules: str, target: Path,
                         max_parallel: int = DEFAULT_MAX_PARALLEL) -> str:
     """Render core/rules.md as the harness's global instructions file.
@@ -205,6 +220,7 @@ def render_instructions(tool: Tool, rules: str, target: Path,
             text = (CORE / rel).read_text(encoding="utf-8")
             if text.startswith("---"):
                 text = split_frontmatter(text)[1]
+            text = anchor_inlined_links(text, target / Path(rel).parent)
             parts.append(f"<!-- {rel} -->\n\n{text.strip()}")
         loaded = "\n\n".join(parts)
     else:

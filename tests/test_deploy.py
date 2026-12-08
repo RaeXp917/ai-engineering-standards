@@ -4,6 +4,7 @@ Every deploy goes into a throwaway fake home, never the real ~/.claude etc.
 """
 
 import json
+import re
 import shutil
 import subprocess
 import sys
@@ -587,6 +588,41 @@ class MemoryTests(DeployCase):
     def test_no_hook_still_seeds_memory(self):
         self.assertOk(self.deploy("codex", self.target("codex"), "--no-hook"))
         self.assertTrue((self.memory() / "MEMORY.md").exists())
+
+
+class DeployedLinkTests(DeployCase):
+    """Every file link in the deployed guidance must resolve where the model reads it."""
+
+    MD_LINK = re.compile(r"\]\(([^)\s]+)\)")
+    CODE_SPAN = re.compile(r"`[^`\n]*`")
+    NOT_A_FILE = re.compile(r"^(#|[a-z][a-z0-9+.-]*://|mailto:)", re.IGNORECASE)
+
+    def broken_links(self, files):
+        broken = []
+        for path in files:
+            text = self.CODE_SPAN.sub("", path.read_text(encoding="utf-8"))
+            for match in self.MD_LINK.finditer(text):
+                link = match.group(1).split("#", 1)[0]
+                if not link or self.NOT_A_FILE.match(match.group(1)):
+                    continue
+                if not (path.parent / link).exists():  # an absolute link ignores the parent
+                    broken.append(f"{path}: {match.group(1)}")
+        return broken
+
+    def deployed_guidance(self, tool):
+        target = self.home / deploy.TOOLS[tool].default_target.name
+        self.assertOk(self.deploy(tool, target))
+        files = [target / deploy.TOOLS[tool].instructions_file]
+        for sub in ("guidelines", "protocols", "roles"):
+            files += sorted((target / sub).rglob("*.md"))
+        files += sorted(deploy.TOOLS[tool].skills_dir(target).rglob("*.md"))
+        return files
+
+    def test_claude_code_guidance_links_resolve(self):
+        self.assertEqual(self.broken_links(self.deployed_guidance("claude-code")), [])
+
+    def test_codex_guidance_links_resolve_after_inlining(self):
+        self.assertEqual(self.broken_links(self.deployed_guidance("codex")), [])
 
 
 class ArgumentTests(DeployCase):
