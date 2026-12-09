@@ -19,10 +19,25 @@ One source in `core/` is rendered for each tool by `deploy.py`. Works on Windows
 Forked from https://github.com/GeorgeGento/agentic-coding-kit. Last upstream commit
 we forked or synced from (update this whenever upstream changes are merged):
 
-- **Commit:** `986fd7a82cece0d17e1fbb9b3d655914da6893e5` (2026-11-22)
-- **Message:** `feat(core): every colour needs a role in the anti-slop checklist`
+- **Commit:** `5cb1abfd3e4349c98161e016ea0dd665e1ebe47a` (2026-12-08)
+- **Message:** `feat(core): rust layout by kind, workspace deps, typed errors, efficient defaults`
 
-Reviewed there and deliberately not imported (2026-11-24):
+Selectively adapted from `2ada55b`, `1fe02d2` and `6bfcddb` (2026-12-09): corrections become
+existing checks, live/leftover/ghost classification, safe file moves (with Kotlin/Android
+references), an optional `EXCLUDE` brief field and a risk-based independent reviewer.
+
+Reviewed there and deliberately not imported (2026-12-09):
+
+- Rust guidance and `cargo_prune.py` (`5cb1abf`, `03f882b`, `101e40a`), the `modern-web-guidance`
+  skill and dialog rules (`01e49d6`): outside our Kotlin/Android and agent scope.
+- `docs_check.py`, README opening blocks, feature maps, plan check verdicts, change fragments,
+  manual-checklist files and same-commit handover files: documentation workflows we do not mandate.
+  Deployed guidance links are already checked by `tests/test_deploy.py` (`DeployedLinkTests`).
+- A mandatory fresh reviewer for every self-built change: ours is risk-based (`core/roles/lead.md`).
+- Commit messages withheld until manual tests pass: our Git workflow and truthful validation levels
+  ([testing](core/guidelines/testing.md)) already cover honest evidence.
+
+Reviewed earlier and deliberately not imported (2026-11-24):
 
 - `core/bin/refs.py`, `core/bin/codegraph.py` and `navigating-code.md`: whole-word usage search
   and graph orientation are already covered by plain `git grep` and the `graph-*` skills. The
@@ -33,7 +48,7 @@ Reviewed there and deliberately not imported (2026-11-24):
 - Upstream's MIT `LICENSE` file: this repository's own licensing stands.
 
 To see what changed upstream since then:
-`git fetch https://github.com/GeorgeGento/agentic-coding-kit main && git log --oneline 986fd7a..FETCH_HEAD`
+`git fetch https://github.com/GeorgeGento/agentic-coding-kit main && git log --oneline 5cb1abf..FETCH_HEAD`
 
 ## Layout
 
