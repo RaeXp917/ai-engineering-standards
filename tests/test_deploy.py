@@ -510,6 +510,51 @@ class OpencodeDeployTests(DeployCase):
         self.assertEqual(out["cmd"]["command"], "npm test")  # cmd is not wrapped
 
     @unittest.skipUnless(shutil.which("node"), "node not installed")
+    def test_plugin_refuses_and_masks_through_the_tool_hooks(self):
+        self.assertOk(self.deploy("opencode", self.target))
+        plugin = (self.target / "plugins" / "heavy-queue.js").read_text(encoding="utf-8")
+        broken = plugin.replace('"guard.py"', '"missing.py"').replace('"redact.py"', '"missing.py"')
+        (self.home / "plugin.mjs").write_text(plugin, encoding="utf-8")
+        (self.home / "broken.mjs").write_text(broken, encoding="utf-8")
+        secret = "password=" + "x" * 12
+        (self.home / "drive.mjs").write_text("""
+            const out = {}
+            class ToolError extends Error { constructor(f) { super(f.message); this.metadata = f.metadata } }
+            for (const name of ['plugin', 'broken']) {
+              const hooks = {}
+              const ctx = { location: { directory: process.cwd() }, shell: { hook: async () => {} },
+                tool: { hook: async (key, run) => { (hooks[key] ??= []).push(run) } } }
+              await (await import(`./${name}.mjs`)).default.setup(ctx)
+              const before = async (tool, input) => { try { await hooks['execute.before'][0]({ tool, input }); return 'ran' }
+                catch (error) { return error.message } }
+              const after = async (event) => { await hooks['execute.after'][0](event); return event }
+              const text = (value) => ({ status: 'completed', tool: 'shell', result: { output: value, content: [{ type: 'text', text: value }] } })
+              const secret = process.argv[2]
+              out[name] = { refused: await before('read', { path: '.env' }), allowed: await before('shell', { command: 'git status' }),
+                masked: (await after(text(secret))).result, plain: (await after(text('hi'))).result,
+                subagent: (await after({ ...text(secret), tool: 'subagent' })).result.output,
+                error: (await after({ status: 'error', tool: 'read', error: new ToolError({ message: secret }) })).error.message }
+            }
+            console.log(JSON.stringify(out))
+        """, encoding="utf-8")
+        result = subprocess.run(["node", "drive.mjs", secret], cwd=self.home, capture_output=True, text=True,
+                                timeout=RUN_TIMEOUT)
+        self.assertOk(result)
+        out = json.loads(result.stdout)
+        working, broken = out["plugin"], out["broken"]
+        self.assertIn("env-file", working["refused"])
+        self.assertEqual(working["allowed"], "ran")
+        self.assertEqual(working["masked"]["content"][0]["text"], "password=[redacted]")
+        self.assertEqual(working["masked"]["output"], "password=[redacted]")
+        self.assertEqual(working["plain"]["output"], "hi")
+        self.assertEqual(working["error"], "password=[redacted]")
+        self.assertEqual(working["subagent"], secret)
+        # A guard or filter that cannot run refuses and withholds. It never passes content through.
+        self.assertIn("guard unavailable", broken["allowed"])
+        for value in (broken["masked"]["output"], broken["plain"]["output"], broken["error"]):
+            self.assertIn("withheld", value)
+
+    @unittest.skipUnless(shutil.which("node"), "node not installed")
     def test_plugin_is_valid_javascript(self):
         self.assertOk(self.deploy("opencode", self.target))
         mjs = self.home / "plugin.mjs"

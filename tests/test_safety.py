@@ -174,3 +174,41 @@ class GuardTests(unittest.TestCase):
                 self.assertNotIn("private", proc.stdout + proc.stderr)
             else:
                 self.assertEqual(proc.stdout, "")
+
+
+class OpencodeCallTests(unittest.TestCase):
+    """The same rules reach OpenCode V2 calls, whose tools and fields have other names."""
+
+    def refused(self, tool, **tool_input):
+        call = json.dumps({"tool": tool, "input": tool_input, "cwd": str(BIN.parents[1])})
+        result = invoke("guard.py", "opencode", data=call)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return result.stdout.strip()
+
+    def test_protected_calls_are_refused_without_echoing_them(self):
+        patch_text = "*** Begin Patch\n*** Delete File: src/app.py\n*** End Patch"
+        calls = (("shell", {"command": "cat .env"}), ("shell", {"command": "git reset --hard"}),
+                 ("shell", {"command": "rm app.py", "workdir": "src"}), ("read", {"path": "api/.env.local"}),
+                 ("edit", {"path": "server.pem", "oldString": "a", "newString": "b"}),
+                 ("write", {"path": ".env", "content": "A=1"}), ("patch", {"patchText": patch_text}),
+                 ("grep", {"pattern": "KEY", "include": ".env*"}), ("glob", {"pattern": "**/*.pem"}))
+        for tool, tool_input in calls:
+            with self.subTest(tool=tool, tool_input=tool_input):
+                refusal = self.refused(tool, **tool_input)
+                self.assertIn("Protected operation", refusal)
+                self.assertFalse(any(value in refusal for value in tool_input.values() if len(value) > 4))
+
+    def test_ordinary_calls_pass(self):
+        for tool, tool_input in (("shell", {"command": "git status"}), ("read", {"path": "README.md", "limit": 5}),
+                                 ("grep", {"pattern": "process.env"}), ("subagent", {"prompt": "read .env.example"}),
+                                 ("edit", {"path": "a.py", "oldString": "a", "newString": "b"})):
+            with self.subTest(tool=tool):
+                self.assertEqual(self.refused(tool, **tool_input), "")
+
+    def test_result_is_masked_only_when_needed(self):
+        for text, expected in (("plain", None), ("password=" + "x" * 12, "password=[redacted]")):
+            result = {"output": {"exitCode": 0, "output": text}, "content": [{"type": "text", "text": text}]}
+            run = invoke("redact.py", "opencode", data=json.dumps(result))
+            self.assertEqual(run.returncode, 0)
+            safe = json.loads(run.stdout)["content"][0]["text"] if run.stdout else None
+            self.assertEqual(safe, expected)

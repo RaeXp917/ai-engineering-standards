@@ -536,11 +536,25 @@ def check_tool(tool: str, tool_input: dict, cwd: str) -> list[Finding]:
     return findings
 
 
+def opencode_call(tool: str, tool_input: dict, cwd: str) -> tuple[str, dict, str]:
+    """An OpenCode V2 tool call in the names `check_tool` knows. Other tools pass through unchanged."""
+    if tool == "shell":
+        return "bash", tool_input, str(Path(cwd) / (tool_input.get("workdir") or "."))
+    if tool in {"patch", "apply_patch"}:
+        return "apply_patch", {"command": tool_input.get("patchText", "")}, cwd
+    if tool == "grep":
+        return tool, {**tool_input, "glob": tool_input.get("include")}, cwd
+    return tool, {**tool_input, "file_path": tool_input.get("path"), "new_string": tool_input.get("newString", "")}, cwd
+
+
+def refusal(rule: str) -> str:
+    return f"Protected operation ({rule}). Use a bounded, non-sensitive alternative or obtain user review."
+
+
 def decision(rule: str) -> dict:
     # Never echo the original path, command, credential or exception.
     return {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",
-                                   "permissionDecisionReason": f"Protected operation ({rule}). "
-                                   "Use a bounded, non-sensitive alternative or obtain user review."}}
+                                   "permissionDecisionReason": refusal(rule)}}
 
 
 def main(args: list[str]) -> int:
@@ -550,6 +564,12 @@ def main(args: list[str]) -> int:
             findings = check_tool(payload["tool_name"], payload["tool_input"], payload.get("cwd") or os.getcwd())
             if findings:
                 print(json.dumps(decision(findings[0].rule)))
+            return 0
+        if args == ["opencode"]:
+            payload = json.loads(sys.stdin.buffer.read().decode("utf-8"))
+            findings = check_tool(*opencode_call(payload["tool"], payload["input"], payload["cwd"]))
+            if findings:
+                print(refusal(findings[0].rule))
             return 0
         if len(args) == 2 and args[0] == "check":
             field = "command" if args[1].lower() in SHELL_TOOLS else "file_path"
@@ -563,7 +583,7 @@ def main(args: list[str]) -> int:
             return 0
         print("Guard inspection failed.", file=sys.stderr)
         return 2
-    print("usage: guard.py hook | check bash|powershell|read|edit|write", file=sys.stderr)
+    print("usage: guard.py hook | opencode | check bash|powershell|read|edit|write", file=sys.stderr)
     return 2
 
 

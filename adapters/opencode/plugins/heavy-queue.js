@@ -2,13 +2,18 @@
 // builds, type-checks) through the machine-wide queue so parallel agents don't
 // freeze the machine. Classification lives in heavy.py (`wrap`), shared with
 // the Claude Code hook, so both harnesses queue exactly the same commands.
+// The same plugin applies the shared guard.py and redact.py to tool calls.
 // opencode >= 2 plugin format: a default export with `id` and `setup`.
-import { spawnSync } from "node:child_process"
+import { spawn, spawnSync } from "node:child_process"
 import path from "node:path"
 
 const PYTHON = __PYTHON__
 const HEAVY = __HEAVY__
 const WATCHDOG = __WATCHDOG__
+const GUARD = path.posix.join(path.posix.dirname(HEAVY), "guard.py")
+const REDACT = path.posix.join(path.posix.dirname(HEAVY), "redact.py")
+const INSPECTION_MS = 15000
+const WITHHELD = "Redaction failed. Output withheld."
 // heavy.py wraps commands for these shell families; others (cmd, ...) run unqueued.
 const WRAP_KIND = { bash: "bash", sh: "bash", zsh: "bash", pwsh: "powershell", powershell: "powershell" }
 
@@ -65,6 +70,47 @@ function sendObservation(cwd, observation) {
     stdio: ["pipe", "ignore", "ignore"],
   })
   if (result.status !== 0) console.warn("[agent-workflows] local lifecycle observation unavailable")
+}
+
+// Resolves to the script's output, or rejects. Callers treat a rejection as a refusal.
+function inspect(script, value) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(PYTHON, [script, "opencode"], { windowsHide: true, timeout: INSPECTION_MS,
+      stdio: ["pipe", "pipe", "ignore"] })
+    const chunks = []
+    child.stdout.on("data", (chunk) => chunks.push(chunk))
+    child.stdin.on("error", () => {}) // the exit status reports the failure
+    child.on("error", reject)
+    child.on("close", (code) => code === 0 ? resolve(Buffer.concat(chunks).toString("utf8").trim())
+      : reject(new Error("inspection failed")))
+    child.stdin.end(JSON.stringify(value))
+  })
+}
+
+// Runs before OpenCode evaluates its own permission rules, which still apply. It can only refuse.
+async function guardCall(cwd, event) {
+  const refusal = await inspect(GUARD, { tool: event.tool, input: event.input ?? {}, cwd })
+    .catch(() => "Protected operation (guard unavailable).")
+  if (refusal) throw new Error(refusal)
+}
+
+async function redactResult(event) {
+  // A subagent's own tool results were masked already. Its result carries the session ID needed to resume it.
+  if (event.tool === "subagent") return
+  const failed = event.status === "error"
+  const { message, metadata } = event.error ?? {}
+  const safe = await inspect(REDACT, failed ? { message, metadata } : event.result).catch(() => undefined)
+  if (safe === "") return
+  const value = safe && JSON.parse(safe)
+  // `new` on the error's own class is how OpenCode's built-in secret redaction replaces an error.
+  if (failed) event.error = new event.error.constructor(value ?? { message: WITHHELD })
+  else event.result = value ?? { output: WITHHELD, content: [{ type: "text", text: WITHHELD }] }
+}
+
+async function protectTools(ctx) {
+  if (!ctx.tool?.hook) return console.warn("[agent-workflows] this OpenCode version has no tool hooks: no guard or redaction")
+  await ctx.tool.hook("execute.before", (event) => guardCall(ctx.location.directory, event))
+  await ctx.tool.hook("execute.after", redactResult)
 }
 
 async function observeLifecycle(ctx) {
@@ -133,6 +179,8 @@ export default {
       // Include both queue and execution budgets so the queue can report which expired.
       if (invocation.timeout) invocation.timeout = wrapped.timeout ? Math.max(invocation.timeout, wrapped.timeout) : 0
     })
+    // Registered first, so a refused call is never observed as running.
+    await protectTools(ctx)
     return observeLifecycle(ctx)
   },
 }

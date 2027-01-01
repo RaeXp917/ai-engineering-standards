@@ -250,6 +250,12 @@ def main(args: list[str]) -> int:
         if args == ["text"]:
             sys.stdout.buffer.write(redact_text(sys.stdin.buffer.read().decode("utf-8")).encode("utf-8"))
             return 0
+        if args == ["opencode"]:
+            result = json.loads(sys.stdin.buffer.read().decode("utf-8"))
+            safe = redact_value(result)
+            if safe != result:
+                print(json.dumps(safe))
+            return 0
         if args in (["hook"], ["codex-hook"]):
             response = json.loads(sys.stdin.buffer.read().decode("utf-8-sig"))["tool_response"]
             safe = redact_value(response)
@@ -269,7 +275,7 @@ def main(args: list[str]) -> int:
             return 0
         print("Inspection failed. Check Git availability, binary content and encoding.", file=sys.stderr)
         return 2
-    print("usage: redact.py text | hook | codex-hook | check --staged", file=sys.stderr)
+    print("usage: redact.py text | hook | codex-hook | opencode | check --staged", file=sys.stderr)
     return 2
 
 
