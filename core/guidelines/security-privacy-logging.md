@@ -89,11 +89,13 @@ A permanent requirement of the user: developers must always see the real HTTP tr
 
 - **What stays visible:** every request actually sent (GET, POST, PUT, PATCH, DELETE) with its full URL and query, request and response JSON bodies, HTTP status, duration, backend error bodies, and connection failures and timeouts.
 - **Mechanism:** the HTTP client's standard logging (Android: OkHttp `HttpLoggingInterceptor` at `BODY` with its default logger), installed once on the shared client so every current and future endpoint inherits it. Reuse the project's existing interceptor; no custom logging framework, per-call summary lines or diagnostic layer that repeats or replaces it.
-- **Security:** body logging only in Debug builds (Release `NONE` or the project's equivalent). Redact credentials, not the traffic: `Authorization`, API-key and cookie headers, and password/token/secret/key values in bodies (a minimal redaction on the default logger is enough).
+- **Security:** body logging only in Debug builds (Release `NONE` or the project's equivalent). Redact credentials, not the traffic: `Authorization`, API-key and cookie headers, sensitive query parameter values and password/token/secret/key values in bodies (a minimal redaction on the default logger is enough).
 - **Calls refused locally:** a request never dispatched gets one concise log line where it is refused; never fabricate an HTTP response or status for it.
 - **Never without explicit approval:** removing it, lowering its level (e.g. `BODY` → `HEADERS`), replacing it with summaries, or bypassing it with another client — including during migrations, refactors and client consolidation. Reviews treat such a change as a blocker. Project docs that describe the network layer record this rule.
 
 ## Scripts against real databases
+
+- Default to read-only credentials and bounded queries with a hard limit. Select only required columns or aggregate counts. Mask sensitive results before display or storage. Obtain explicit write approval for the confirmed target and operation.
 
 - **Connect through the project's own connection helper/CLI**; never open `.env*` or config files to extract credentials, URIs, or DB names.
 - **Confirm the target before every run, dry runs included:** print/read which database, server, and environment the script will hit. The same command can reach a different DB depending on machine and active project config — never assume.

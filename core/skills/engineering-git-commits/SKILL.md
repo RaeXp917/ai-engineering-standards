@@ -25,7 +25,9 @@ follow the guideline's "Direct commit and push requests" workflow end to end.
 Outside those cases, without Git-write authorization, return the plan/messages
 only; commit permission does not authorize push. Never silently absorb or unstage unrelated staged work.
 For authorized staging, use explicit paths or reviewed patches and inspect the
-complete staged diff before committing. Follow the guideline's remaining checks.
+complete staged diff before committing. Run the Git guideline's read-only
+`redact.py check --staged` gate before each commit. Stop on any nonzero exit.
+Follow the guideline's remaining checks.
 
 Validate each message with the bundled read-only helper:
 

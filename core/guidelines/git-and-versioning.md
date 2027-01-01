@@ -102,7 +102,10 @@ Before any authorized staging or commit:
    safe index handling; do not silently unstage, stash, restore or discard it.
 4. Inspect `git diff --cached --check` and the complete staged diff, including
    staged paths and generated or sensitive artifacts. Confirm it matches the
-   intended unit, then validate the message and its evidence.
+   intended unit. Run `python ~/.agent-workflows/bin/redact.py check --staged`
+   (use `python3` on POSIX). Stop on findings (1) or incomplete inspection (2).
+   Review flagged paths and lines privately without echoing values. A clean
+   scan does not replace manual review. Then validate the message and its evidence.
 5. Commit only with explicit authorization. After each commit inspect status
    again; push only to the authorized destination with separate push permission.
 

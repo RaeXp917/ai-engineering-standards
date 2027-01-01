@@ -13,6 +13,8 @@ Read before installing or upgrading any package, or trusting third-party code �
 - Prefer pinned versions + committed lockfiles for applications. Avoid floating ranges, unpinned git branches, remote install scripts, and opaque binary downloads.
 - **Release cooldown (14 days).** Never install, upgrade, override, or pin any version — direct or transitive — published less than 14 days ago. Fresh releases are the window in which compromised publishes go unnoticed. Check `npm view <pkg> time --json`; install with `npm install --before=<today-14d>` (pnpm: `minimumReleaseAge`; uv: `--exclude-newer`). If only a newer release fixes an advisory, don't install it: report "wait until <date>" and list the advisory as open. Put the cutoff date in every brief that touches dependencies.
 
+Verify unfamiliar package names and coordinates against the official publisher. Check current usage, Gradle declarations, version catalogs and the resolved dependency tree. Verify classes, methods, annotations and parameter signatures in installed source or official docs for that version before proposing an API.
+
 ## Pre-install checks (every install/upgrade)
 
 Run these for the exact version you will install; any failure blocks the install:
