@@ -24,6 +24,30 @@ def adapter(name):
     return module
 
 
+LIVE = (os.getpid(), watchdog.process_born(os.getpid()) or 1)
+
+
+def watchdog_processes():
+    if os.name != "nt":
+        return {}
+    from heavy_windows import process_parents
+
+    return process_parents()
+
+
+def spawn_idle(test, stop=False):
+    """(pid, start time) of a throwaway process owned by the test."""
+    child = subprocess.Popen([sys.executable, "-c", "input()"], stdin=subprocess.PIPE)
+    test.addCleanup(child.stdin.close)
+    test.addCleanup(child.wait, 5)
+    test.addCleanup(child.kill)
+    born = watchdog.process_born(child.pid) or 1
+    if stop:
+        child.kill()
+        child.wait(5)
+    return child.pid, born
+
+
 class WatchdogTests(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory(prefix="watchdog-test-")
@@ -92,10 +116,18 @@ class WatchdogTests(unittest.TestCase):
             self.assertEqual(self.store.tick(self.now), [])
         self.assertEqual({row["state"] for row in self.store.status()}, {"RUNNING", "IDLE"})
 
+    def queued(self, state, host, *, run="run", command="gradlew test", now=None, **kwargs):
+        """One observation from a queued command enclosed by the client process `host`."""
+        return self.store.record("heavy", "private-project", run, "queue", "gradle", state, command=command,
+                                 now=self.now if now is None else now, host=host, process=LIVE, **kwargs)
+
+    def states(self, client="claude-code"):
+        return sorted(row["state"] for row in self.store.status() if row["client"] == client)
+
     def test_queue_wait_and_provisionally_running_tool_are_distinguished(self):
         cmd = "gradlew assemble"
-        self.event("QUEUED", client="heavy", session="local-job", operation="gradle", command=cmd, queue_limit=900)
-        self.event("RUNNING", operation="gradle", command=cmd)
+        self.event("RUNNING", operation="gradle", command=cmd, host=LIVE)
+        self.queued("QUEUED", LIVE, command=cmd, queue_limit=900)
         self.assertEqual(self.store.tick(self.now + 800), [])
         self.assertEqual({row["state"] for row in self.store.status()}, {"QUEUED", "RUNNING"})
 
@@ -162,24 +194,112 @@ class WatchdogTests(unittest.TestCase):
         with watchdog.supervisor_lock(self.store):
             self.assertIsNone(watchdog.supervisor_lock(self.store))
 
-    def test_queued_start_resolves_only_an_unambiguous_approval(self):
-        for sessions, expected in ((1, []), (2, ["WAITING_PERMISSION"] * 2)):
-            with self.subTest(sessions=sessions):
-                command = f"gradlew test{sessions}"
-                for index in range(sessions):
-                    self.event("WAITING_PERMISSION", session=f"{sessions}-{index}", command=command)
+    def test_queued_start_resolves_its_own_approval(self):
+        self.event("WAITING_PERMISSION", command="gradlew test", host=LIVE)
+        self.store.delivered(self.store.tick(self.now), True, self.now)
+        self.queued("QUEUED", LIVE, queue_limit=480)
+        self.assertEqual(self.states(), ["RUNNING"])
+        self.assertEqual(self.store.tick(self.now + watchdog.REMINDER_SECONDS), [])
+
+    def test_identical_command_of_another_agent_leaves_a_pending_approval_alone(self):
+        """Agent A waits for approval. Agent B, in the same project, runs the very same command."""
+        second = spawn_idle(self)
+        cases = {"another client process": {"host": second}, "no proven client": {"host": None},
+                 "another agent in the same process": {"host": LIVE, "sibling": True}}
+        for index, (name, case) in enumerate(cases.items()):
+            with self.subTest(name):
+                command = f"gradlew test{index}"
+                waiting = {"session": f"a-{index}", "activity": "call-a", "command": command, "host": LIVE}
+                self.event("WAITING_PERMISSION", **waiting)
                 self.store.delivered(self.store.tick(self.now), True, self.now)
-                self.event("QUEUED", client="heavy", session="run", command=command, queue_limit=480)
+                if case.get("sibling"):  # a subagent shares the session of its parent
+                    self.event("RUNNING", **{**waiting, "activity": "call-b"})
+                elif case["host"]:
+                    self.event("RUNNING", **{**waiting, "session": f"b-{index}", "host": case["host"]})
+                for state in ("QUEUED", "RUNNING", "PROGRESS", "COMPLETED"):
+                    self.queued(state, case["host"], run=f"run-{index}", command=command)
                 reminders = self.store.tick(self.now + watchdog.REMINDER_SECONDS)
-                self.assertEqual([row["state"] for row in reminders], expected)
+                self.assertEqual([row["state"] for row in reminders], ["WAITING_PERMISSION"])
+                self.store.delivered(reminders, True, self.now + watchdog.REMINDER_SECONDS)
+
+    def test_identical_command_of_another_agent_does_not_hide_a_stall(self):
+        second = spawn_idle(self)
+        self.event("RUNNING", session="a", operation="gradle", command="gradlew test", host=LIVE)
+        later = self.now + watchdog.OPERATION_IDLE["gradle"]
+        self.store.record("claude-code", "private-project", "b", "call", "gradle", "RUNNING",
+                          command="gradlew test", now=later - 1, host=second)
+        self.queued("RUNNING", second, now=later - 1)
+        stalled = self.store.tick(later)
+        self.assertEqual([(row["session"], row["state"]) for row in stalled],
+                         [(watchdog.identifier("a"), "SUSPECTED_STALL")])
+        later += watchdog.OPERATION_IDLE["gradle"] - 2
+        self.queued("PROGRESS", second, now=later)
+        self.assertEqual(len(self.store.tick(later + 2)), 1)  # B's own healthy build stays covered
+
+    def test_failures_of_separate_agents_are_not_one_retry_loop(self):
+        second = spawn_idle(self)
+        counts = [self.queued("FAILED", host, run=f"run-{index}")
+                  for index, host in enumerate((LIVE, second, LIVE, second, LIVE))]
+        self.assertEqual(counts, [1, 1, 2, 2, 3])
+        counts = []
+        for index, session in enumerate(("a", "b", "a")):  # two sessions served by one client process
+            call = {"session": session, "activity": f"call-{index}", "command": "gradlew lint", "host": LIVE}
+            self.event("RUNNING", **call)
+            self.queued("RUNNING", LIVE, run=f"shared-{index}", command="gradlew lint")
+            counts.append(self.queued("FAILED", LIVE, run=f"shared-{index}", command="gradlew lint"))
+            self.event("COMPLETED", **{**call, "command": ""})
+        self.assertEqual(counts, [1, 1, 2])
+
+    def test_session_of_an_ended_process_is_cleared_and_others_are_kept(self):
+        ended = spawn_idle(self, stop=True)
+        reused = (LIVE[0], LIVE[1] - 1)  # the PID now belongs to a process that started later
+        self.event("WAITING_PERMISSION", session="ended", host=ended)
+        self.event("WAITING_INPUT", session="reused", host=reused)
+        self.event("WAITING_PERMISSION", session="live", host=LIVE)
+        self.event("WAITING_PERMISSION", session="unknown")
+        self.queued("RUNNING", None)
+        pending = {row["session"] for row in self.store.tick(self.now)}
+        self.assertEqual(pending, {watchdog.identifier("live"), watchdog.identifier("unknown")})
+        self.assertEqual(self.states(), ["CANCELLED"] * 2 + ["WAITING_PERMISSION"] * 2)
+        self.assertEqual(self.states("heavy"), ["RUNNING"])
+
+    def test_unreadable_process_is_never_treated_as_ended(self):
+        self.event("WAITING_PERMISSION", host=(LIVE[0], 1))
+        with patch.object(watchdog, "process_born", return_value=None):
+            self.assertEqual(len(self.store.tick(self.now)), 1)
+
+    def test_age_alone_never_resolves_a_wait(self):
+        self.event("WAITING_PERMISSION", session="live", host=LIVE)
+        self.event("WAITING_INPUT", session="unknown")
+        self.event("COMPLETED", session="old", host=LIVE)
+        self.store.tick(self.now + 10 * watchdog.RETENTION_SECONDS, prune=True)
+        self.assertEqual(self.states(), ["WAITING_INPUT", "WAITING_PERMISSION"])
+        self.event("WAITING_PERMISSION", session="live", activity="call-2", host=LIVE)
+        self.assertEqual(self.states().count("WAITING_PERMISSION"), 2)
+
+    def test_resuming_after_a_crash_drops_the_calls_of_the_ended_process(self):
+        self.event("WAITING_PERMISSION", host=spawn_idle(self, stop=True))
+        self.event("IDLE", activity="turn", operation="model", host=LIVE)
+        self.assertEqual(self.store.tick(self.now), [])
+        self.assertEqual(self.states(), ["CANCELLED", "IDLE"])
+
+    @unittest.skipUnless(os.name == "nt" or sys.platform.startswith("linux"), "process identity source")
+    def test_client_process_is_the_nearest_enclosing_client(self):
+        me = (os.getppid(), watchdog.process_born(os.getppid()))
+        name = watchdog.process_parent(*((me[0], watchdog_processes())))[1].lower().removesuffix(".exe")
+        watchdog.client_process.cache_clear()
+        self.addCleanup(watchdog.client_process.cache_clear)
+        with patch.dict(watchdog.CLIENT_PROGRAMS, {"codex": name, "opencode": "no-such-client"}):
+            self.assertEqual(watchdog.client_process("codex"), me)
+            self.assertIsNone(watchdog.client_process("opencode"))
 
     def test_queued_failures_repeat_across_runs_without_a_second_toast(self):
         counts = []
         for run in range(watchdog.REPEAT_LIMIT):
-            self.event("RUNNING", activity=f"tool-{run}", command="gradlew test")
-            counts.append(self.store.record("heavy", "private-project", f"run-{run}", "queue", "gradle", "FAILED",
-                                            command="gradlew test", now=self.now))
-            self.event("FAILED", activity=f"tool-{run}", command="gradlew test")
+            self.event("RUNNING", activity=f"tool-{run}", command="gradlew test", host=LIVE)
+            self.queued("RUNNING", LIVE, run=f"run-{run}")
+            counts.append(self.queued("FAILED", LIVE, run=f"run-{run}"))
+            self.event("FAILED", activity=f"tool-{run}", command="gradlew test", host=LIVE)
         self.assertEqual(counts, [1, 2, 3])
         self.assertEqual([(row["client"], row["notice"]) for row in self.store.tick(self.now)],
                          [("claude-code", "REPEATED_FAILURE")])

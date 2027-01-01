@@ -14,11 +14,14 @@ import threading
 import time
 import uuid
 from contextlib import contextmanager
+from functools import lru_cache
 from pathlib import Path
 
 
 STATE_DIR = Path(__file__).absolute().parents[1] / "watchdog"
 CLIENTS = {"claude-code", "codex", "opencode", "android", "heavy"}
+CLIENT_PROGRAMS = {"claude-code": "claude", "codex": "codex", "opencode": "opencode"}
+ACTIVE = "('RUNNING','QUEUED','WAITING_PERMISSION','WAITING_INPUT','SUSPECTED_STALL')"
 WAITING = {"WAITING_PERMISSION", "WAITING_INPUT"}
 FINISHED = {"FAILED", "COMPLETED", "CANCELLED", "TIMEOUT"}
 POLL_SECONDS = 0.75
@@ -78,6 +81,61 @@ def deadline_for(operation: str) -> float:
     return value if 0 < value < float("inf") else OPERATION_IDLE.get(operation, 180)
 
 
+def process_born(pid: int) -> int | None:
+    """Start time of a running process, 0 when it has ended, None when that cannot be read."""
+    if os.name == "nt":
+        from heavy_windows import process_born as windows_born
+
+        return windows_born(pid)
+    if not Path("/proc/self/stat").exists():
+        return None
+    try:
+        fields = Path(f"/proc/{pid}/stat").read_text(errors="replace").rpartition(")")[2].split()
+    except (FileNotFoundError, ProcessLookupError):
+        return 0
+    except OSError:
+        return None
+    return 0 if fields[0] in {"Z", "X"} else int(fields[19])
+
+
+def process_parent(pid: int, windows: dict) -> tuple[int, str]:
+    if os.name == "nt":
+        return windows.get(pid, (0, ""))
+    try:
+        head, _, tail = Path(f"/proc/{pid}/stat").read_text(errors="replace").rpartition(")")
+        return int(tail.split()[1]), head.partition("(")[2]
+    except OSError:
+        return 0, ""
+
+
+def has_ended(pid: int, born: int) -> bool:
+    """True only on proof: the process is gone, or its PID now belongs to a later process."""
+    current = process_born(pid)
+    return current is not None and current != born
+
+
+@lru_cache(maxsize=None)
+def client_process(client: str) -> tuple[int, int] | None:
+    """The nearest enclosing client as (pid, start time). Any client counts for a queued command."""
+    programs = {CLIENT_PROGRAMS[client]} if client in CLIENT_PROGRAMS else set(CLIENT_PROGRAMS.values())
+    windows = {}
+    if os.name == "nt":
+        from heavy_windows import process_parents
+
+        windows = process_parents()
+    pid, born = os.getpid(), process_born(os.getpid())
+    for _ in range(32):
+        pid, _ = process_parent(pid, windows)
+        started = process_born(pid) if pid else None
+        # Windows keeps the PID of a parent that ended. A later start time means it was reused.
+        if not started or not born or started > born:
+            return None
+        born = started
+        if process_parent(pid, windows)[1].lower().removesuffix(".exe") in programs:
+            return pid, born
+    return None
+
+
 class Store:
     """One transactional record per session activity. Only codes and digests cross this boundary."""
 
@@ -101,8 +159,6 @@ class Store:
                     PRIMARY KEY (client, session, activity)) WITHOUT ROWID""")
                 connection.execute("""CREATE INDEX IF NOT EXISTS activity_status
                                    ON activity(state, updated)""")
-                connection.execute("""CREATE INDEX IF NOT EXISTS activity_workload
-                                   ON activity(client, project, fingerprint, state)""")
                 connection.execute("CREATE INDEX IF NOT EXISTS activity_updated ON activity(updated)")
                 connection.execute("""CREATE INDEX IF NOT EXISTS activity_notices ON activity(last_notice)
                                    WHERE notice IS NOT NULL""")
@@ -110,6 +166,15 @@ class Store:
                     client TEXT, session TEXT, fingerprint TEXT, last_failure REAL, count INTEGER,
                     PRIMARY KEY (client, session, fingerprint)) WITHOUT ROWID""")
                 connection.execute("CREATE INDEX IF NOT EXISTS retries_updated ON retries(last_failure)")
+                # Who owns a session. `host` is the client process. A queued command also records
+                # its own process and the one tool call it was proven to belong to.
+                connection.execute("""CREATE TABLE IF NOT EXISTS owners (
+                    client TEXT, session TEXT, pid INTEGER, born INTEGER, host_pid INTEGER, host_born INTEGER,
+                    call_client TEXT, call_session TEXT, call_activity TEXT, updated REAL,
+                    PRIMARY KEY (client, session)) WITHOUT ROWID""")
+                connection.execute("CREATE INDEX IF NOT EXISTS owners_host ON owners(host_pid, host_born)")
+                connection.execute("""CREATE INDEX IF NOT EXISTS owners_call
+                                   ON owners(call_client, call_session, call_activity)""")
                 connection.execute("""CREATE TABLE IF NOT EXISTS metadata (key TEXT PRIMARY KEY, value TEXT)""")
                 yield connection
         finally:
@@ -118,7 +183,8 @@ class Store:
     def record(self, client: str, cwd: str, session: str, activity: str, operation: str,
                state: str, *, command: str = "", now: float | None = None,
                fallback: bool = False, match_wait: bool = False, request: bool = False,
-               queue_limit: float | None = None) -> int:
+               queue_limit: float | None = None, host: tuple[int, int] | None = None,
+               process: tuple[int, int] | None = None) -> int:
         """Store one observation. Returns the run of equivalent failures it extends, else 0."""
         if (client not in CLIENTS or not session or not activity or
                 state not in WAITING | FINISHED | {"QUEUED", "RUNNING", "IDLE", "PROGRESS"}):
@@ -133,6 +199,7 @@ class Store:
         with self.connect() as db:
             db.execute("BEGIN IMMEDIATE")
             key = self.fingerprint(db, command) if command else ""
+            self.own(db, client, session, process or host, host, now)
             if request and key:
                 # Claude and Codex PermissionRequest lack a call ID. Adopt the pending
                 # PreToolUse record only when the independently supplied fingerprint is unique.
@@ -162,7 +229,7 @@ class Store:
                     WHERE client=? AND session=? AND activity!=? AND (activity='turn' OR operation='agent')
                     AND state IN ('RUNNING','SUSPECTED_STALL')""", (now, now, client, session, activity))
             if client == "heavy" and key and state in {"QUEUED", "RUNNING"}:
-                self.resolve_started_wait(db, project, key, now)
+                self.bind_call(db, session, key, host, now)
             if state == "PROGRESS" and (not old or old["state"] not in {"RUNNING", "SUSPECTED_STALL"}):
                 return 0
             if activity == "turn" and state in FINISHED | {"IDLE"}:
@@ -187,17 +254,22 @@ class Store:
             alert = state in WAITING | {"TIMEOUT"} or (
                 state == "FAILED" and operation == "model" and not reported_by_turn)
             notice = state if alert and operation != "queue" else None
-            # Each queued run has its own session, so its failures repeat per project.
-            owner, count = project if client == "heavy" else session, 0
+            # Each queued run has its own session, so its failures repeat per calling session.
+            owner, count = session, 0
+            if client == "heavy":
+                call = db.execute("SELECT call_session FROM owners WHERE client='heavy' AND session=?",
+                                  (session,)).fetchone()
+                owner = (call and call[0]) or (identifier("host:%d:%d" % host) if host else project)
             if key and state in {"FAILED", "TIMEOUT"} and operation != "queue":
                 count = db.execute("""INSERT INTO retries VALUES (?,?,?,?,1)
                     ON CONFLICT(client,session,fingerprint) DO UPDATE SET last_failure=excluded.last_failure,
                     count=CASE WHEN excluded.last_failure-last_failure<? THEN count+1 ELSE 1 END
                     RETURNING count""", (client, owner, key, now, RETRY_WINDOW)).fetchone()[0]
                 if count >= REPEAT_LIMIT:
-                    reported = client == "heavy" and db.execute("""SELECT 1 FROM activity WHERE
-                        client IN ('claude-code','opencode') AND project=? AND fingerprint=? AND state='RUNNING'
-                        """, (project, key)).fetchone()
+                    reported = client == "heavy" and db.execute("""SELECT 1 FROM owners h JOIN activity a
+                        ON a.client=h.call_client AND a.session=h.call_session AND a.activity=h.call_activity
+                        WHERE h.client='heavy' AND h.session=? AND a.client IN ('claude-code','opencode')
+                        AND a.state='RUNNING'""", (session,)).fetchone()
                     notice = "REPEATED_FAILURE" if count == REPEAT_LIMIT and not reported else None
             elif key and state == "COMPLETED":
                 db.execute("DELETE FROM retries WHERE client=? AND session=? AND fingerprint=?", (client, owner, key))
@@ -209,14 +281,48 @@ class Store:
             return count
 
     @staticmethod
-    def resolve_started_wait(db, project: str, key: str, now: float) -> None:
-        """A queued start proves approval, which Claude Code and Codex report through no hook."""
-        waiting = db.execute("""SELECT client, session, activity FROM activity WHERE
-            client IN ('claude-code','codex','opencode') AND project=? AND fingerprint=?
-            AND state='WAITING_PERMISSION'""", (project, key)).fetchall()
-        if len(waiting) == 1:  # two sessions awaiting the same command are ambiguous
-            db.execute("""UPDATE activity SET state='RUNNING', progress=?, updated=?, notice=NULL
-                WHERE client=? AND session=? AND activity=?""", (now, now, *waiting[0]))
+    def cancel_session(db, client: str, session: str, now: float) -> None:
+        db.execute(f"""UPDATE activity SET state='CANCELLED', notice=NULL, updated=?
+            WHERE client=? AND session=? AND state IN {ACTIVE}""", (now, client, session))
+
+    def own(self, db, client: str, session: str, process: tuple[int, int] | None,
+            host: tuple[int, int] | None, now: float) -> None:
+        """Remember which process owns the session. Without an identity nothing is ever assumed."""
+        if process is None:
+            return
+        old = db.execute("SELECT pid, born FROM owners WHERE client=? AND session=?", (client, session)).fetchone()
+        if old and tuple(old) != process and has_ended(*old):
+            # The session was resumed by a new process. Calls of the ended one cannot finish.
+            self.cancel_session(db, client, session, now)
+        db.execute("""INSERT INTO owners VALUES (?,?,?,?,?,?,NULL,NULL,NULL,?) ON CONFLICT(client,session)
+            DO UPDATE SET pid=excluded.pid, born=excluded.born, host_pid=excluded.host_pid,
+            host_born=excluded.host_born, updated=excluded.updated""",
+            (client, session, *process, *(host or (None, None)), now))
+
+    @staticmethod
+    def bind_call(db, session: str, key: str, host: tuple[int, int] | None, now: float) -> None:
+        """Tie a queued command to the tool call that started it, and only on proof.
+
+        The call must belong to the client process that encloses this command and be its only
+        active call with this command. Another agent's identical command never qualifies.
+        A queued start also proves approval, which Claude Code and Codex report through no hook.
+        """
+        bound = db.execute("SELECT call_client FROM owners WHERE client='heavy' AND session=?", (session,)).fetchone()
+        if host is None or bound is None or bound["call_client"]:
+            return
+        calls = db.execute("""SELECT a.client, a.session, a.activity FROM owners o JOIN activity a
+            ON a.client=o.client AND a.session=o.session WHERE o.host_pid=? AND o.host_born=?
+            AND o.client!='heavy' AND a.fingerprint=? AND a.state IN ('RUNNING','WAITING_PERMISSION','SUSPECTED_STALL')
+            AND NOT EXISTS (SELECT 1 FROM owners h JOIN activity q ON q.client='heavy' AND q.session=h.session
+            WHERE h.call_client=a.client AND h.call_session=a.session AND h.call_activity=a.activity
+            AND q.state IN ('QUEUED','RUNNING'))""", (*host, key)).fetchall()
+        if len(calls) != 1:
+            return
+        call = tuple(calls[0])
+        db.execute("""UPDATE owners SET call_client=?, call_session=?, call_activity=?
+            WHERE client='heavy' AND session=?""", (*call, session))
+        db.execute("""UPDATE activity SET state='RUNNING', progress=?, updated=?, notice=NULL
+            WHERE client=? AND session=? AND activity=?""", (now, now, *call))
 
     @staticmethod
     def fingerprint(db, command: str) -> str:
@@ -232,16 +338,25 @@ class Store:
     def tick(self, now: float, *, prune: bool = False) -> list[dict]:
         with self.connect() as db:
             db.execute("BEGIN IMMEDIATE")
+            for row in db.execute(f"""SELECT client, session, pid, born FROM owners o WHERE EXISTS (SELECT 1
+                    FROM activity a WHERE a.client=o.client AND a.session=o.session AND a.state IN {ACTIVE})
+                    """).fetchall():
+                if has_ended(row["pid"], row["born"]):
+                    self.cancel_session(db, row["client"], row["session"], now)
             db.execute("""UPDATE activity AS a SET state='SUSPECTED_STALL', notice='SUSPECTED_STALL',
                 updated=?, notices=0, last_notice=NULL, delivered=NULL WHERE a.state IN ('RUNNING','QUEUED')
                 AND a.progress+a.idle_after<=? AND NOT EXISTS (SELECT 1 FROM activity b
                 WHERE a.activity='turn' AND b.client=a.client AND b.session=a.session AND b.activity!='turn'
                 AND (b.state LIKE 'WAITING_%' OR b.state IN ('RUNNING','SUSPECTED_STALL')))
-                AND NOT EXISTS (SELECT 1 FROM activity q WHERE a.client!='heavy' AND q.client='heavy'
-                AND q.project=a.project AND q.fingerprint=a.fingerprint AND a.fingerprint!=''
+                AND NOT EXISTS (SELECT 1 FROM owners h JOIN activity q ON q.client='heavy' AND q.session=h.session
+                WHERE h.call_client=a.client AND h.call_session=a.session AND h.call_activity=a.activity
                 AND q.state IN ('QUEUED','RUNNING') AND q.progress+q.idle_after>?)""", (now, now, now))
             if prune:
-                db.execute("""DELETE FROM activity WHERE updated<?""",
+                # Age never proves that an approval or an input request was answered.
+                db.execute("""DELETE FROM activity WHERE updated<? AND state NOT LIKE 'WAITING_%'""",
+                           (now - RETENTION_SECONDS,))
+                db.execute("""DELETE FROM owners WHERE updated<? AND NOT EXISTS (SELECT 1 FROM activity a
+                           WHERE a.client=owners.client AND a.session=owners.session)""",
                            (now - RETENTION_SECONDS,))
                 db.execute("DELETE FROM retries WHERE last_failure<?", (now - RETRY_WINDOW,))
             return [dict(row) for row in db.execute("""SELECT * FROM activity WHERE notice IS NOT NULL AND
@@ -389,6 +504,12 @@ def emit(*args, **kwargs) -> int:
     if (store.path / "disabled").exists():
         return 0
     try:
+        client = args[0]
+        if client in CLIENT_PROGRAMS or client == "heavy":
+            kwargs["host"] = client_process(client)
+        if client == "heavy":
+            born = process_born(os.getpid())
+            kwargs["process"] = (os.getpid(), born) if born else None
         failures = store.record(*args, **kwargs)
         ensure_running(store)
         return failures
