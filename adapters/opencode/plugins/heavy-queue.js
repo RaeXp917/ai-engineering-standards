@@ -8,8 +8,7 @@ import path from "node:path"
 
 const PYTHON = __PYTHON__
 const HEAVY = __HEAVY__
-// Waiting for a slot counts against the shell timeout (ms); heavy.py gives up first (exit 75).
-const MIN_TIMEOUT_MS = 600000
+const WATCHDOG = __WATCHDOG__
 // heavy.py wraps commands for these shell families; others (cmd, ...) run unqueued.
 const WRAP_KIND = { bash: "bash", sh: "bash", zsh: "bash", pwsh: "powershell", powershell: "powershell" }
 
@@ -18,20 +17,122 @@ function wrapKind(shell) {
   return WRAP_KIND[name]
 }
 
+const SESSION_EVENTS = {
+  "session.execution.started": "RUNNING",
+  "session.execution.succeeded": "COMPLETED",
+  "session.execution.failed": "FAILED",
+  "session.execution.interrupted": "CANCELLED",
+  "session.text.delta": "PROGRESS",
+  "session.reasoning.delta": "PROGRESS",
+  "session.step.first-token": "PROGRESS",
+  "session.deleted": "CANCELLED",
+}
+const OBSERVED_EVENTS = ["permission.asked", "permission.replied", "form.created", "form.replied",
+  "form.cancelled", "session.tool.progress", "session.step.started", "session.step.failed",
+  "session.step.ended", ...Object.keys(SESSION_EVENTS)]
+
+export function lifecycleEvent({ type, data }) {
+  if (type === "form.created" && data?.form?.sessionID && data.form.id) {
+    return { session: data.form.sessionID, activity: data.form.id, tool: "question", state: "WAITING_INPUT" }
+  }
+  if (!data?.sessionID) return
+  const session = data.sessionID
+  if (type === "permission.asked") {
+    return { session, activity: data.id, tool: data.action, state: "WAITING_PERMISSION" }
+  }
+  if (type === "permission.replied") {
+    return { session, activity: data.requestID, tool: "permission",
+      state: data.reply === "reject" ? "CANCELLED" : "COMPLETED" }
+  }
+  if (type === "form.replied" || type === "form.cancelled") {
+    return { session, activity: data.id, tool: "question",
+      state: type === "form.replied" ? "COMPLETED" : "CANCELLED" }
+  }
+  if (["session.step.started", "session.step.failed", "session.step.ended"].includes(type)) {
+    return { session, activity: "model-step",
+      state: type.endsWith(".started") ? "RUNNING" : type.endsWith(".failed") ? "FAILED" : "COMPLETED" }
+  }
+  if (["session.text.delta", "session.reasoning.delta", "session.step.first-token"].includes(type)) {
+    return { session, activity: "model-step", state: "PROGRESS" }
+  }
+  if (type === "session.tool.progress") return { session, activity: data.id, tool: "tool", state: "PROGRESS" }
+  if (SESSION_EVENTS[type]) return { session, state: SESSION_EVENTS[type] }
+}
+
+function sendObservation(cwd, observation) {
+  const result = spawnSync(PYTHON, [WATCHDOG, "opencode-event"], {
+    input: JSON.stringify({ cwd, ...observation }), timeout: 1800, windowsHide: true,
+    stdio: ["pipe", "ignore", "ignore"],
+  })
+  if (result.status !== 0) console.warn("[agent-workflows] local lifecycle observation unavailable")
+}
+
+async function observeLifecycle(ctx) {
+  if (!ctx.event?.subscribe || !ctx.session?.get || !ctx.tool?.hook) return
+  const signal = new AbortController()
+  const local = new Map()
+  const progress = new Map()
+  const cwd = ctx.location.directory
+  const toolEvent = (event, state) => {
+    const command = typeof event.input?.command === "string" ? event.input.command : undefined
+    sendObservation(cwd, { session: event.sessionID, activity: event.id, tool: event.tool, state, command })
+  }
+  await ctx.tool.hook("execute.before", (event) => toolEvent(event, "RUNNING"))
+  await ctx.tool.hook("execute.after", (event) => {
+    const exit = event.result?.output?.exitCode
+    const shellStatus = event.result?.metadata?.status
+    const state = shellStatus === "timeout" ? "TIMEOUT" : shellStatus === "killed" ? "CANCELLED"
+      : event.status === "error" || (typeof exit === "number" && exit !== 0) ? "FAILED" : "COMPLETED"
+    toolEvent(event, state)
+  })
+  void (async () => {
+    for await (const event of ctx.event.subscribe({ types: OBSERVED_EVENTS, signal: signal.signal })) {
+      const observation = lifecycleEvent(event)
+      if (!observation) continue
+      const { session, activity, state } = observation
+      if (!local.has(session)) {
+        const info = await ctx.session.get({ sessionID: session }).catch(() => undefined)
+        if (!info) continue
+        if (local.size >= 256) local.delete(local.keys().next().value)
+        local.set(session, info.location.directory === cwd)
+      }
+      if (!local.get(session)) continue
+      if (state === "PROGRESS") {
+        const key = `${session}:${activity ?? "turn"}`
+        const now = Date.now()
+        if (now - (progress.get(key) ?? 0) < 15000) continue
+        if (progress.size >= 256) progress.delete(progress.keys().next().value)
+        progress.set(key, now)
+      }
+      sendObservation(cwd, observation)
+      if (["COMPLETED", "FAILED", "CANCELLED"].includes(state) && !activity) local.delete(session)
+    }
+  })().catch(() => {
+    if (!signal.signal.aborted) console.warn("[agent-workflows] local lifecycle event stream ended")
+  })
+  return () => signal.abort()
+}
+
 export default {
   id: "agent-workflows-heavy-queue",
   setup: async (ctx) => {
     await ctx.shell.hook("create.before", (invocation) => {
       const kind = wrapKind(invocation.shell)
       if (!kind || typeof invocation.command !== "string") return
-      const res = spawnSync(PYTHON, [HEAVY, "wrap", kind], {
+      const res = spawnSync(PYTHON, [HEAVY, "wrap", kind, "--describe"], {
         input: invocation.command,
-        encoding: "utf8",
+        encoding: "utf8", timeout: 1800, windowsHide: true,
       })
+      if (res.status === 76) {
+        throw new Error("Detached Start-Process can retain the tool output pipe. Use -Wait for a finite task or launch a hidden service without inherited tool handles.")
+      }
+      if (res.status === 2) throw new Error("Invalid heavy queue or execution deadline. Check AW_HEAVY settings.")
       if (res.status !== 0 || !res.stdout) return
-      invocation.command = res.stdout
-      // 0 means no timeout in opencode; only raise a real limit.
-      if (invocation.timeout) invocation.timeout = Math.max(invocation.timeout, MIN_TIMEOUT_MS)
+      const wrapped = JSON.parse(res.stdout)
+      invocation.command = wrapped.command
+      // Include both queue and execution budgets so the queue can report which expired.
+      if (invocation.timeout) invocation.timeout = wrapped.timeout ? Math.max(invocation.timeout, wrapped.timeout) : 0
     })
+    return observeLifecycle(ctx)
   },
 }
