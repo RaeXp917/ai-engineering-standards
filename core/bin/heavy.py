@@ -8,6 +8,7 @@ Usage:
     python heavy.py run --shell bash|powershell|sh -- "<command string>"
     python heavy.py run --raw --shell bash -- "<command>"   # raw output, no summary
     python heavy.py run --shell powershell --from-env   # command in $env:AW_HEAVY_CMD
+                                        # (runs in PowerShell 7 `pwsh`, required; UTF-8 I/O)
     python heavy.py status
     python heavy.py hook            # Claude Code PreToolUse hook (JSON on stdin)
     python heavy.py wrap bash|powershell   # command on stdin -> wrapped (or nothing)
@@ -16,6 +17,7 @@ Environment:
     AW_HEAVY_SLOTS     concurrent heavy commands (default 2)
     AW_HEAVY_MAX_WAIT  seconds to wait for a slot before exit 75 (default 480,
                        must stay under the Claude Code 10-minute tool timeout)
+    AW_HEAVY_<OP>_SECONDS  execution deadline for GRADLE, BUILD, TEST, CHECK or SHELL (0 disables)
     AW_HEAVY_DIR       lock directory (default ~/.agent-workflows/heavy)
     AW_HEAVY_HELD      set to 1 in the child; nested `run` skips the queue
     AW_HEAVY_CMD       command for `--from-env` (avoids PowerShell 5.1 mangling
@@ -28,12 +30,11 @@ Environment:
 Output: the command's full output goes to a log file and a structured summary
 (heavy_parsers.py) is printed instead: one line on success, the failures with
 file:line otherwise. The exit code is always the command's own. Nested calls
-(AW_HEAVY_HELD=1) stay raw so the outer call summarizes once.
+(AW_HEAVY_HELD=1) skip summarization so the outer call summarizes once.
+Both streams are masked before display or storage, even with raw formatting.
 
-A slot is `<dir>/slot-<i>.lock`. On POSIX it is held by a workload supervisor:
-if the calling wrapper is killed, the supervisor stops its descendants before
-freeing the slot. The supervisor is POSIX-only; on Windows the wrapper holds the
-slot itself and the OS file lock frees it when the wrapper exits.
+A slot is `<dir>/slot-<i>.lock`. A POSIX workload supervisor or a Windows Job
+owns the foreground execution. Queue waits and execution deadlines are separate.
 """
 
 from __future__ import annotations
@@ -52,13 +53,20 @@ import sys
 import time
 import threading
 import hashlib
+import io
+import math
+import select
 import tomllib
+import uuid
 from pathlib import Path
 from typing import BinaryIO
+
+import redact
 
 IS_WINDOWS = os.name == "nt"
 if IS_WINDOWS:
     import msvcrt
+    from ctypes import wintypes
 else:
     import fcntl
 
@@ -70,6 +78,7 @@ ENV_HELD = "AW_HEAVY_HELD"
 ENV_CMD = "AW_HEAVY_CMD"
 ENV_BASH_CMD = "AW_HEAVY_BASH_CMD"
 ENV_RAW = "HEAVY_RAW"
+ENV_NONINTERACTIVE = "AW_HEAVY_NONINTERACTIVE"
 ENV_LOG_DIR = "AW_HEAVY_LOG_DIR"
 ENV_SETTINGS = "AW_SETTINGS"
 DEFAULT_SLOTS = 2
@@ -78,23 +87,44 @@ DEFAULT_DIR = Path.home() / ".agent-workflows" / "heavy"
 DEFAULT_LOG_DIR = Path.home() / ".agent-workflows" / "logs"
 DEFAULT_SETTINGS = Path.home() / ".agent-memory" / "settings.toml"
 DEFAULT_LOG_KEEP = 20
-LOG_SLUG_CHARS = 40
 PROJECT_HASH_CHARS = 8
 POLL_INTERVAL_SECONDS = 1.0
 POLL_JITTER_SECONDS = 0.25
 NICE_INCREMENT = 10
 CHILD_POLL_SECONDS = 0.05
 TERMINATE_GRACE_SECONDS = 1.0
+KILL_SETTLE_SECONDS = 3.0
+PIPE_DRAIN_SECONDS = 0.75
+PROGRESS_REPORT_SECONDS = 15
 EXIT_CANCELLED = 130
 PR_SET_CHILD_SUBREAPER = 36
 EXIT_QUEUE_BUSY = 75
 EXIT_USAGE = 2
 EXIT_SHELL_MISSING = 127
+EXIT_EXECUTION_TIMEOUT = 124
+EXIT_OWNERSHIP_UNAVAILABLE = 76
+EXIT_INPUT_REQUIRED = 77
 HOOK_TIMEOUT_MS = 600_000
 WRAPPER_MARKER = "heavy.py"
 # Exit codes produced by the queue itself: its own messages are shown raw.
 QUEUE_EXIT_CODES = (EXIT_QUEUE_BUSY, EXIT_SHELL_MISSING, EXIT_CANCELLED)
 HOOK_TOOLS = ("Bash", "PowerShell")
+# Characters PowerShell treats as a single quote: ' and the typographic ‘ ’ ‚ ‛.
+POWERSHELL_SINGLE_QUOTES = re.compile("['\u2018\u2019\u201a\u201b]")
+PWSH = "pwsh"
+PWSH_MISSING = (
+    "PowerShell 7 (pwsh) is required for --shell powershell and was not found on PATH. "
+    "Windows PowerShell 5.1 is not used as a fallback: it reads and writes BOM-less UTF-8 "
+    "files as ANSI and replaces non-ASCII text (e.g. Greek) with '?'. Install PowerShell 7 "
+    "(Windows: `winget install --id Microsoft.PowerShell`), or run the command with --shell bash."
+)
+# Runs before every queued PowerShell command, on its own line so the command's exit code
+# and `$?` are untouched. pwsh otherwise writes its output, and decodes native output, in the
+# console's OEM code page (e.g. ibm437), so Greek reached the log as `?`.
+POWERSHELL_UTF8_PRELUDE = (
+    "[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); "
+    "$OutputEncoding = [Console]::OutputEncoding\n"
+)
 
 # --- heavy command classification --------------------------------------------
 PACKAGE_MANAGERS = frozenset({"npm", "pnpm", "yarn", "bun"})
@@ -119,6 +149,8 @@ DEV_SERVER_COMMANDS = {
     "nodemon": None,  # any use
     "vite": frozenset({"dev"}),
 }
+EXECUTION_SECONDS = {"gradle": 45 * 60, "build": 30 * 60, "test": 20 * 60,
+                     "check": 15 * 60, "shell": 15 * 60}
 PYTHON_NAMES = frozenset({"python", "python3", "py"})
 WATCH_FLAGS = frozenset({"--watch", "-w", "--watchAll"})
 EXEC_PREFIXES = frozenset({"npx", "bunx"})
@@ -215,7 +247,7 @@ def _is_heavy_tokens(tokens: list[str]) -> bool:
     if name in HEAVY_TOOLS:
         return True
     if name in PYTHON_NAMES:
-        return args[:2] == ["-m", "pytest"]
+        return args[:2] in (["-m", "pytest"], ["-m", "unittest"])
     if name == "docker" and args[:1] == ["compose"]:
         args = args[1:]
     if name in HEAVY_SUBCOMMANDS:
@@ -236,13 +268,158 @@ def is_heavy(command: str) -> bool:
         False
     """
     for segment in _split_segments(command):
-        tokens = _strip_prefixes(_tokenize(segment))
+        tokens = _strip_prefixes(_tokenize(segment.replace(".\\gradlew", "./gradlew").removeprefix("& ")))
         if _is_heavy_tokens(tokens):
             return True
         # `yarn jest` style: bare yarn forwards to a local binary
         if tokens and _command_name(tokens[0]) == "yarn" and _is_heavy_tokens(tokens[1:]):
             return True
     return False
+
+
+def operation_for(command: str) -> str:
+    operation = "shell"
+    for segment in _split_segments(command):
+        tokens = _strip_prefixes(_tokenize(segment.removeprefix("& ")))
+        if not _is_heavy_tokens(tokens):
+            continue
+        name, args = _command_name(tokens[0]), tokens[1:]
+        if name in {"gradle", "gradlew"}:
+            return "gradle"
+        if name in {"make", "mvn", "docker"} or "build" in args:
+            operation = "build"
+        elif operation != "build" and (name in {"pytest", "jest", "vitest", "playwright", "maestro"}
+                or set(args) & {"test", "unittest", "pytest", "e2e", "t"}):
+            operation = "test"
+        elif operation == "shell":
+            operation = "check"
+    return operation
+
+
+def execution_timeout(operation: str) -> float:
+    key = f"AW_HEAVY_{operation.upper()}_SECONDS"
+    value = float(os.environ.get(key, EXECUTION_SECONDS[operation]))
+    if not math.isfinite(value) or value < 0:
+        raise ValueError(f"{key} must be a nonnegative finite duration")
+    return value
+
+
+def queue_timeout() -> float:
+    value = float(os.environ.get(ENV_MAX_WAIT, DEFAULT_MAX_WAIT_SECONDS))
+    if not math.isfinite(value) or value < 0:
+        raise ValueError(f"{ENV_MAX_WAIT} must be a nonnegative finite duration")
+    return value
+
+
+def retained_pipe_risk(command: str) -> bool:
+    """Recognize detached PowerShell launches with the caller's pipe/console handles."""
+    for segment in _split_segments(command):
+        # Preserve quoted child arguments such as '-Wait' as data. PowerShell
+        # interprets only the unquoted parameter token as its own switch.
+        try:
+            tokens = shlex.split(segment.removeprefix("& "), posix=False)
+        except ValueError:
+            continue
+        if not tokens or _command_name(tokens[0]) not in {"start-process", "saps", "start"}:
+            continue
+        flags = {arg.lower().split(":", 1)[0] for arg in tokens[1:] if arg.startswith("-")}
+        inherits = any(flag.startswith("-redirectstandard") for flag in flags) or "-nonewwindow" in flags
+        wait = any(arg.lower() in {"-wait", "-wait:$true"} for arg in tokens[1:])
+        if inherits and not wait:
+            return True
+    return False
+
+
+def service_command(command: str) -> bool:
+    for segment in _split_segments(command):
+        tokens = _strip_prefixes(_tokenize(segment.removeprefix("& ")))
+        if not tokens:
+            continue
+        name, args = _command_name(tokens[0]), tokens[1:]
+        if name in {"adb", "emulator"} or name in {"gradle", "gradlew"} and "--daemon" in args:
+            return True
+    return False
+
+
+class Execution:
+    """Progress observed from the owned foreground command's actual output."""
+
+    def __init__(self, directory: Path, command: str):
+        self.command = command
+        self.operation = operation_for(command)
+        self.seconds = execution_timeout(self.operation)
+        self.id = uuid.uuid4().hex
+        self.observed = directory == DEFAULT_DIR
+        self.started = None
+        self.progress = time.monotonic()
+        self.last_chunk = None
+        self.info = None
+        self.ended = None
+        self.abort_state = None
+
+    def report(self, state: str, queue_limit: float | None = None, *, operation: str | None = None) -> None:
+        if self.observed:
+            try:
+                import watchdog
+            except ImportError:
+                return  # compatible with previous installs during deployment
+            failures = watchdog.emit("heavy", os.getcwd(), self.id, "queue", operation or self.operation,
+                                     state, command=self.command, queue_limit=queue_limit)
+            if failures >= watchdog.REPEAT_LIMIT:
+                print(f"[heavy] this command failed {failures} times in a row. Stop retrying: diagnose the "
+                      "cause or report the blocker.", file=sys.stderr)
+
+    def output(self, data: bytes) -> None:
+        if data.strip() and data != self.last_chunk:
+            self.last_chunk = data
+            self.progress = time.monotonic()
+
+    def status(self) -> None:
+        if self.info is not None:
+            now = time.monotonic()
+            data = {"pid": os.getpid(), "started": time.time() - (now - self.started),
+                    "elapsed": round(now - self.started, 1), "progress_age": round(now - self.progress, 1),
+                    "operation": self.operation, "timeout": self.seconds}
+            temp = self.info.with_suffix(".tmp")
+            try:
+                temp.write_text(json.dumps(data), encoding="utf-8")
+                temp.replace(self.info)
+            except OSError:
+                pass  # slot ownership depends on the lock, not the status display
+
+
+class CapturedPipe(io.RawIOBase):
+    """Read available bytes, even when a detached descendant keeps a pipe open."""
+
+    def __init__(self, source: BinaryIO, execution: Execution):
+        self.source = source
+        self.execution = execution
+
+    def readable(self) -> bool:
+        return True
+
+    def readinto(self, buffer) -> int:
+        fd = self.source.fileno()
+        while self.execution.ended is None or time.monotonic() < self.execution.ended + PIPE_DRAIN_SECONDS:
+            if IS_WINDOWS:
+                available = wintypes.DWORD()
+                if not ctypes.windll.kernel32.PeekNamedPipe(wintypes.HANDLE(msvcrt.get_osfhandle(fd)),
+                        None, 0, None, ctypes.byref(available), None):
+                    return 0
+                if not available.value:
+                    time.sleep(CHILD_POLL_SECONDS)
+                    continue
+                size = min(len(buffer), available.value)
+            else:
+                if not select.select([fd], [], [], CHILD_POLL_SECONDS)[0]:
+                    continue
+                size = len(buffer)
+            data = os.read(fd, size)
+            buffer[:len(data)] = data
+            if data:
+                self.execution.output(data)
+            return len(data)
+        return 0
 
 
 # --- slots --------------------------------------------------------------------
@@ -327,10 +504,15 @@ def _shell_argv(shell: str, command: str) -> tuple[list[str], dict[str, str]]:
         script = f'set -- "${ENV_BASH_CMD}"; unset {ENV_BASH_CMD}; eval "$1"'
         return [_windows_bash(), "-c", script], {ENV_BASH_CMD: command}
     if shell == "powershell":
-        exe = shutil.which("powershell") or shutil.which("pwsh") or "powershell"
-        # -EncodedCommand sidesteps Windows command-line quoting entirely.
-        encoded = base64.b64encode(command.encode("utf-16-le")).decode("ascii")
-        return [exe, "-NoProfile", "-EncodedCommand", encoded], {}
+        # Only PowerShell 7, the edition the agents' PowerShell tools run (run_heavy refuses
+        # to start without it): Windows PowerShell 5.1 reads BOM-less UTF-8 as ANSI and writes
+        # Set-Content/Add-Content as ANSI, so a queued Greek edit became `?`.
+        exe = shutil.which(PWSH) or PWSH
+        # -EncodedCommand sidesteps Windows command-line quoting entirely. -OutputFormat Text
+        # keeps stderr plain text instead of CLIXML (which escapes line breaks as _x000D__x000A_).
+        encoded = base64.b64encode((POWERSHELL_UTF8_PRELUDE + command).encode("utf-16-le"))
+        return [exe, "-NoProfile", "-OutputFormat", "Text",
+                "-EncodedCommand", encoded.decode("ascii")], {}
     return [shell, "-c", command], {}
 
 
@@ -388,6 +570,10 @@ def _finish_posix_group(child: subprocess.Popen) -> None:
         if not group_alive and not adopted:
             child.wait()
             return
+        if time.monotonic() >= deadline + KILL_SETTLE_SECONDS:
+            print("[heavy] some owned processes did not settle after cancellation; inspect the workload.",
+                  file=sys.stderr)
+            return
         time.sleep(CHILD_POLL_SECONDS)
 
 
@@ -397,79 +583,203 @@ def _output_kwargs(out: BinaryIO | None) -> dict:
 
 
 def _run_child(shell: str, command: str, cancelled: threading.Event | None = None,
-               lock: BinaryIO | None = None, out: BinaryIO | None = None) -> int:
+               lock: BinaryIO | None = None, out: BinaryIO | None = None,
+               execution: Execution | None = None) -> int:
     env = {k: v for k, v in os.environ.items() if k != ENV_CMD}
     env[ENV_HELD] = "1"
-    kwargs: dict = {"env": env, **_output_kwargs(out)}
-    if IS_WINDOWS:
-        kwargs["creationflags"] = subprocess.BELOW_NORMAL_PRIORITY_CLASS
-    else:
-        if cancelled is None:
-            kwargs["preexec_fn"] = lambda: os.nice(NICE_INCREMENT)
-        if cancelled is not None:
-            kwargs["start_new_session"] = True
-            # The foreground shell also holds the lock if the supervisor is
-            # killed outright. Normal cleanup unlocks only after the tree exits.
-            kwargs["pass_fds"] = (lock.fileno(),) if lock is not None else ()
+    noninteractive = env.get(ENV_NONINTERACTIVE) == "1"
+    nested = execution is None
+    execution = execution or Execution(Path(), command)
+    if cancelled is not None and cancelled.is_set():
+        execution.abort_state = "CANCELLED"
+        return EXIT_CANCELLED
+    if not nested and service_command(command):
+        print("[heavy] device or persistent daemon command needs its own execution outside the build queue.",
+              file=sys.stderr)
+        return EXIT_OWNERSHIP_UNAVAILABLE
+    if noninteractive and any(_command_name(tokens[0]) in {"read-host", "pause"}
+                              for segment in _split_segments(command) if (tokens := _tokenize(segment))):
+        print("[heavy] interactive input required before execution. Run in an attended terminal.", file=sys.stderr)
+        execution.report("WAITING_INPUT")
+        return EXIT_INPUT_REQUIRED
+    if execution.operation == "gradle":
+        # The queue owns this build and its one-shot workers. Do not start a persistent Gradle daemon in it.
+        env["GRADLE_OPTS"] = (env.get("GRADLE_OPTS", "") + " -Dorg.gradle.daemon=false").strip()
+    # Only the parent writes the log. Raw mode keeps separate, masked streams.
+    kwargs: dict = {"env": env, "stdout": subprocess.PIPE,
+                    "stderr": subprocess.STDOUT if out is not None else subprocess.PIPE}
+    if noninteractive:
+        kwargs["stdin"] = subprocess.DEVNULL
+    if not IS_WINDOWS and not nested:
+        kwargs["start_new_session"] = True
+        # The foreground shell also holds the lock if the supervisor is killed outright.
+        kwargs["pass_fds"] = (lock.fileno(),) if lock is not None else ()
+    job = None
     try:
-        if cancelled is not None and cancelled.is_set():
-            return EXIT_CANCELLED
         argv, shell_env = _shell_argv(shell, command)
         env.update(shell_env)
-        child = subprocess.Popen(argv, **kwargs)
+        if IS_WINDOWS and not nested:
+            from heavy_windows import Job
+
+            job = Job()
+            env[ENV_CMD] = command
+            child = job.start([sys.executable, str(Path(__file__).resolve()), "_windows_child", shell], kwargs)
+        else:
+            child = subprocess.Popen(argv, **kwargs)
     except FileNotFoundError:
-        print(f"[heavy] shell not found: {shell}", file=sys.stderr)
+        if job is not None:
+            job.close()
+        print("[heavy] shell not found", file=sys.stderr)
         return EXIT_SHELL_MISSING
-    if cancelled is not None:
-        try:
-            while child.poll() is None and not cancelled.wait(CHILD_POLL_SECONDS):
-                pass
-            return EXIT_CANCELLED if cancelled.is_set() else child.returncode
-        finally:
-            _finish_posix_group(child)
+    except OSError:
+        if job is not None:
+            job.close()
+        print("[heavy] could not establish owned execution; workload was not started.", file=sys.stderr)
+        return EXIT_OWNERSHIP_UNAVAILABLE
+    execution.started = execution.progress = time.monotonic()
+    execution.report("RUNNING")
+    execution.status()
+    pipes = [(child.stdout, out if out is not None else sys.stdout.buffer)]
+    if child.stderr is not None:
+        pipes.append((child.stderr, sys.stderr.buffer))
+    readers = [threading.Thread(target=_drain, args=(source, destination, execution), daemon=True)
+               for source, destination in pipes]
+    for reader in readers:
+        reader.start()
     try:
-        return child.wait()
+        code = _wait_child(child, cancelled, execution, job, nested)
+    finally:
+        execution.ended = time.monotonic()
+        if job is not None:
+            job.close()
+        for reader in readers:
+            reader.join()
+    return code
+
+
+def _drain(source: BinaryIO, destination: BinaryIO, execution: Execution) -> None:
+    with source, io.BufferedReader(CapturedPipe(source, execution)) as reader:
+        try:
+            redact.stream(reader, destination)
+        except Exception:
+            # Even a failed filter or full disk must not leak content, deadlock the
+            # child on a full pipe or turn a successful exit into a broken pipe.
+            print("[heavy] output filtering or writing failed; output withheld.", file=sys.stderr)
+            while reader.read(65536):
+                pass
+
+
+def _wait_child(child: subprocess.Popen, cancelled: threading.Event | None, execution: Execution,
+                job, nested: bool) -> int:
+    deadline = execution.started + execution.seconds if execution.seconds and not nested else math.inf
+    reported = execution.progress
+    next_report = reported + PROGRESS_REPORT_SECONDS
+    try:
+        while child.poll() is None:
+            now = time.monotonic()
+            if cancelled is not None and cancelled.is_set():
+                execution.abort_state = "CANCELLED"
+                return _cancel_child(child, job, nested, EXIT_CANCELLED)
+            if now >= deadline:
+                print(f"[heavy] {execution.operation} execution expired after {execution.seconds:g}s; "
+                      f"last output progress {now - execution.progress:.1f}s ago.", file=sys.stderr)
+                execution.abort_state = "TIMEOUT"
+                return _cancel_child(child, job, nested, EXIT_EXECUTION_TIMEOUT)
+            if now >= next_report:
+                if execution.progress > reported:
+                    execution.report("PROGRESS")
+                    reported = execution.progress
+                execution.status()
+                next_report = now + PROGRESS_REPORT_SECONDS
+            time.sleep(CHILD_POLL_SECONDS)
+        if job is not None:
+            job.kill_on_close(False)
+        return child.returncode
     except KeyboardInterrupt:
+        execution.abort_state = "CANCELLED"
+        return _cancel_child(child, job, nested, EXIT_CANCELLED)
+    finally:
+        if not IS_WINDOWS and not nested:
+            _finish_posix_group(child)
+
+
+def _cancel_child(child: subprocess.Popen, job, nested: bool, code: int) -> int:
+    if job is not None:
+        job.terminate(code)
+    elif nested:
         child.terminate()
-        return child.wait()
+    if job is not None or nested:
+        try:
+            child.wait(timeout=2)
+        except subprocess.TimeoutExpired:
+            print("[heavy] the owned process is slow to exit after termination.", file=sys.stderr)
+    return code
+
+
+def _windows_child(shell: str, gate: int) -> int:
+    from heavy_windows import start_allowed
+
+    if not start_allowed(gate):
+        return EXIT_CANCELLED
+    argv, extra = _shell_argv(shell, os.environ.pop(ENV_CMD))
+    try:
+        return subprocess.call(argv, env={**os.environ, **extra})
+    except FileNotFoundError:
+        print("[heavy] shell not found", file=sys.stderr)
+        return EXIT_SHELL_MISSING
 
 
 def _run_owned(shell: str, command: str, cancelled: threading.Event | None = None,
                out: BinaryIO | None = None) -> int:
     """Acquire and retain the slot: inside the supervisor on POSIX, in-process on Windows."""
     slots = _slot_count()
-    max_wait = float(os.environ.get(ENV_MAX_WAIT, DEFAULT_MAX_WAIT_SECONDS))
+    try:
+        max_wait = queue_timeout()
+        execution = Execution(Path(os.environ.get(ENV_DIR) or DEFAULT_DIR), command)
+    except ValueError:
+        print("[heavy] invalid queue or execution duration; workload was not started.", file=sys.stderr)
+        return EXIT_USAGE
+    execution.report("QUEUED", max_wait)
     try:
         directory = _heavy_dir()
         acquired = acquire_slot(directory, slots, max_wait, cancelled)
     except OSError as exc:
         # E.g. a sandbox (Codex workspace-write) that can't write the lock dir:
         # running unqueued beats failing every heavy command.
-        print(f"[heavy] queue unavailable ({exc}); running without a slot.", file=sys.stderr)
-        return _run_child(shell, command, cancelled, out=out)
+        print(f"[heavy] queue unavailable ({type(exc).__name__}); running without a slot.", file=sys.stderr)
+        return _execute(shell, command, cancelled, None, out, execution)
     if acquired is None:
         if cancelled is not None and cancelled.is_set():
+            execution.report("CANCELLED")
             return EXIT_CANCELLED
         print(
             f"[heavy] queue busy: no slot free after {max_wait:g}s ({slots} slots). "
             "Retry later or use run_in_background.",
             file=sys.stderr,
         )
+        execution.report("TIMEOUT", operation="queue")
         return EXIT_QUEUE_BUSY
     handle, index = acquired
     info_path = directory / f"slot-{index}.json"
     try:
-        info = {"pid": os.getpid(), "command": command, "cwd": os.getcwd(), "started": time.time()}
-        info_path.write_text(json.dumps(info), encoding="utf-8")
-        return _run_child(shell, command, cancelled, handle, out)
+        execution.info = info_path
+        return _execute(shell, command, cancelled, handle, out, execution)
     finally:
         try:
-            info_path.unlink(missing_ok=True)
+                info_path.unlink(missing_ok=True)
         finally:
             try:
                 _unlock(handle)
             finally:
                 handle.close()
+
+
+def _execute(shell, command, cancelled, handle, out, execution: Execution) -> int:
+    code = _run_child(shell, command, cancelled, handle, out, execution)
+    if code != EXIT_INPUT_REQUIRED or execution.started is not None:
+        state = execution.abort_state or ("COMPLETED" if code == 0 else "FAILED")
+        execution.report(state)
+    return code
 
 
 def _supervise(shell: str, control: int) -> int:
@@ -499,7 +809,8 @@ def _supervise(shell: str, control: int) -> int:
 def run_heavy(shell: str, command: str, raw: bool = False) -> int:
     """Run `command` in `shell` once a slot is free; return its exit code.
 
-    Returns 75 if no slot frees up within AW_HEAVY_MAX_WAIT seconds. If
+    Returns 75 if no slot frees up within AW_HEAVY_MAX_WAIT seconds, 127 if the
+    shell (for `powershell`: PowerShell 7 `pwsh`) is missing. If
     AW_HEAVY_HELD=1 (nested call) the command runs immediately, with raw output.
     If the lock dir can't be created or written, it warns and runs the command
     unqueued. Output is summarized unless `raw` or HEAVY_RAW=1.
@@ -508,6 +819,10 @@ def run_heavy(shell: str, command: str, raw: bool = False) -> int:
         >>> run_heavy("sh", "exit 3")  # doctest: +SKIP
         3
     """
+    if shell == "powershell" and shutil.which(PWSH) is None:
+        # Checked before queueing, so a missing pwsh fails at once instead of after a slot wait.
+        print(f"[heavy] {PWSH_MISSING}", file=sys.stderr)
+        return EXIT_SHELL_MISSING
     if os.environ.get(ENV_HELD) == "1":
         return _run_child(shell, command)
     if raw or os.environ.get(ENV_RAW) == "1":
@@ -515,23 +830,42 @@ def run_heavy(shell: str, command: str, raw: bool = False) -> int:
     return _run_summarized(shell, command)
 
 
-def _run_summarized(shell: str, command: str) -> int:
-    """Run with output captured to a log, then print the structured summary."""
+def _safe_text(text: str) -> str:
     try:
-        log_path = _new_log_path(command)
-        handle = open(log_path, "wb")
+        safe = redact.redact_text(text)
+        # A shell-quoted argument may continue past a recognized token boundary.
+        return safe if safe == text else "[sensitive command withheld]"
+    except Exception:
+        return "[redaction failed: withheld]"
+
+
+def _run_summarized(shell: str, command: str) -> int:
+    """Run with masked output captured to a log, then print the structured summary."""
+    try:
+        log_path = _new_log_path()
+        handle = open(log_path, "xb")
     except OSError as exc:
-        print(f"[heavy] log dir unavailable ({exc}); showing raw output.", file=sys.stderr)
+        print(f"[heavy] log dir unavailable ({type(exc).__name__}); streaming masked output.", file=sys.stderr)
         return _run_queued(shell, command)
     started = time.monotonic()
-    with handle:
+    try:
         code = _run_queued(shell, command, handle)
+    finally:
+        try:
+            handle.close()
+        except OSError:
+            print("[heavy] log flush failed, output incomplete.", file=sys.stderr)
     seconds = time.monotonic() - started
-    text = log_path.read_text(encoding="utf-8", errors="replace")
+    # Tool output need not be UTF-8: show undecodable bytes as visible escapes, never as U+FFFD.
+    try:
+        text = log_path.read_text(encoding="utf-8", errors="backslashreplace")
+    except OSError:
+        print(f"[heavy] log unavailable, exit {code}.", file=sys.stderr)
+        return code
     if code in QUEUE_EXIT_CODES:
         _write_utf8(sys.stderr, text)  # the queue's own messages, short and already actionable
     else:
-        _write_utf8(sys.stdout, _summary(command, text, code, seconds, log_path) + "\n")
+        _write_utf8(sys.stdout, _summary(_safe_text(command), text, code, seconds, log_path) + "\n")
     _prune_logs(log_path.parent, _log_keep())
     return code
 
@@ -563,15 +897,14 @@ def _project_root(start: Path) -> Path:
     return start
 
 
-def _new_log_path(command: str) -> Path:
-    """<log dir>/<project>-<hash>/<timestamp>-<command slug>.log (dir created)."""
+def _new_log_path() -> Path:
+    """Never include command arguments in filesystem names."""
     root = _project_root(Path.cwd().resolve())
     digest = hashlib.sha1(root.as_posix().encode("utf-8")).hexdigest()[:PROJECT_HASH_CHARS]
     folder = Path(os.environ.get(ENV_LOG_DIR) or DEFAULT_LOG_DIR) / f"{root.name or 'root'}-{digest}"
     folder.mkdir(parents=True, exist_ok=True)
-    slug = re.sub(r"[^A-Za-z0-9]+", "-", command).strip("-")[:LOG_SLUG_CHARS] or "command"
     stamp = time.strftime("%Y%m%d-%H%M%S")
-    return folder / f"{stamp}-{os.getpid()}-{slug}.log"
+    return folder / f"{stamp}-{os.getpid()}.log"
 
 
 def _log_keep() -> int:
@@ -623,10 +956,13 @@ def format_status(directory: Path, slots: int) -> list[str]:
         try:
             info = json.loads((directory / f"slot-{index}.json").read_text(encoding="utf-8"))
             since = time.strftime("%H:%M:%S", time.localtime(info["started"]))
-            lines.append(
-                f"slot-{index}: busy pid={info['pid']} since={since} "
-                f"cwd={info['cwd']} cmd={info['command']}"
-            )
+            owner = f"slot-{index}: busy pid={info['pid']} since={since}"
+            if "operation" in info:
+                description = (f"RUNNING {info['operation']} elapsed={info['elapsed']:g}s "
+                               f"last-output={info['progress_age']:g}s limit={info['timeout']:g}s")
+            else:  # an earlier installed queue can still hold a machine-wide slot
+                description = f"cwd={info['cwd']} cmd={_safe_text(info['command'])}"
+            lines.append(f"{owner} {description}")
         except (OSError, ValueError, KeyError):
             lines.append(f"slot-{index}: busy (holder info unavailable)")
     return lines
@@ -640,9 +976,10 @@ def wrap_command(tool_name: str, command: str) -> str:
     if tool_name.lower() == "powershell":
         # Single-quoted PowerShell literal is exact; passing it via env (not argv)
         # avoids PowerShell 5.1 stripping embedded double quotes for native exes.
-        quoted = "'" + command.replace("'", "''") + "'"
-        return f'$env:{ENV_CMD} = {quoted}; & "{python}" "{script}" run --shell powershell --from-env'
-    return f'"{python}" "{script}" run --shell bash -- {shlex.quote(command)}'
+        # PowerShell also ends a single-quoted string at ‘ ’ ‚ ‛, so each is doubled like '.
+        quoted = "'" + POWERSHELL_SINGLE_QUOTES.sub(lambda m: m.group() * 2, command) + "'"
+        return f'$env:{ENV_CMD} = {quoted}; & "{python}" "{script}" run --noninteractive --shell powershell --from-env'
+    return f'"{python}" "{script}" run --noninteractive --shell bash -- {shlex.quote(command)}'
 
 
 def hook_output(payload: object) -> dict | None:
@@ -672,19 +1009,51 @@ def wrapped_or_none(tool_name: str, command: str) -> str | None:
     return wrap_command(tool_name, command)
 
 
-def _wrap(tool_name: str) -> int:
-    """`wrap` CLI for non-Claude harness plugins (e.g. opencode): stdin -> stdout."""
-    wrapped = wrapped_or_none(tool_name, sys.stdin.read())
+def _read_stdin_utf8() -> str:
+    """Read stdin as strict UTF-8, whatever the console or locale encoding.
+
+    `sys.stdin.read()` decodes a Windows pipe with the locale code page (cp1252) and
+    surrogateescape, which turned every Greek letter of a wrapped command into mojibake
+    and lost bytes such as 0x81 (later written as U+FFFD). Raises UnicodeDecodeError
+    instead of guessing.
+    """
+    return sys.stdin.buffer.read().decode("utf-8")
+
+
+def _undecodable_stdin(where: str) -> None:
+    print(f"[heavy] {where}: stdin is not valid UTF-8; command left unwrapped and unchanged.",
+          file=sys.stderr)
+
+
+def _wrap(tool_name: str, describe: bool = False) -> int:
+    """`wrap` CLI for non-Claude harness plugins (e.g. opencode): stdin -> stdout (UTF-8)."""
+    try:
+        command = _read_stdin_utf8()
+    except UnicodeDecodeError:
+        _undecodable_stdin("wrap")
+        return 0
+    if IS_WINDOWS and tool_name.lower() == "powershell" and retained_pipe_risk(command):
+        return EXIT_OWNERSHIP_UNAVAILABLE
+    wrapped = wrapped_or_none(tool_name, command)
     if wrapped:
-        sys.stdout.write(wrapped)
+        if describe:
+            try:
+                seconds = execution_timeout(operation_for(command))
+                timeout_ms = math.ceil((queue_timeout() + seconds + 5) * 1000) if seconds else 0
+            except ValueError:
+                return EXIT_USAGE
+            wrapped = json.dumps({"command": wrapped, "timeout": timeout_ms})
+        _write_utf8(sys.stdout, wrapped)
     return 0
 
 
 def _hook() -> int:
     try:
-        output = hook_output(json.loads(sys.stdin.read()))
+        output = hook_output(json.loads(_read_stdin_utf8()))
         if output:
-            sys.stdout.write(json.dumps(output))
+            _write_utf8(sys.stdout, json.dumps(output))
+    except UnicodeDecodeError:
+        _undecodable_stdin("hook")
     except Exception:  # a hook must never break the tool call
         pass
     return 0
@@ -701,15 +1070,21 @@ def main(argv: list[str]) -> int:
     action, rest = argv[0], argv[1:]
     if action == "_supervise" and len(rest) == 2:
         return _supervise(rest[0], int(rest[1]))
+    if action == "_windows_child" and IS_WINDOWS and len(rest) == 2:
+        return _windows_child(rest[0], int(rest[1]))
     if action == "hook":
         return _hook()
-    if action == "wrap" and len(rest) == 1:
-        return _wrap(rest[0])
+    if action == "wrap" and (len(rest) == 1 or len(rest) == 2 and rest[1] == "--describe"):
+        return _wrap(rest[0], describe=len(rest) == 2)
     if action == "status":
-        print("\n".join(format_status(_heavy_dir(), _slot_count())))
+        # A busy slot shows its command, which may hold non-cp1252 text (e.g. Greek).
+        _write_utf8(sys.stdout, "\n".join(format_status(_heavy_dir(), _slot_count())) + "\n")
         return 0
     raw = action == "run" and rest[:1] == ["--raw"]
     if raw:
+        rest = rest[1:]
+    if action == "run" and rest[:1] == ["--noninteractive"]:
+        os.environ[ENV_NONINTERACTIVE] = "1"
         rest = rest[1:]
     if action == "run" and len(rest) >= 3 and rest[0] == "--shell":
         shell, command_parts = rest[1], rest[2:]

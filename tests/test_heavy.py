@@ -1,5 +1,6 @@
 """Tests for core/bin/heavy.py. Run: python -m unittest tests.test_heavy -v"""
 
+import base64
 import io
 import json
 import ctypes
@@ -51,6 +52,47 @@ def _find_shell():
 
 
 SHELL, SHELL_DIR = _find_shell()
+
+# Greek (with tonos and the letters whose UTF-8 bytes include 0x81/0x8D/0x8F, undefined in
+# cp1252: ρ ύ ώ), Latin accents and Unicode punctuation: the text that a cp1252 stdin turned
+# into mojibake and U+FFFD.
+UNICODE_TEXT = "Επαναφορά υπόλοιπων «ύ» ρώ — naïve café … “x” ‘y’ № ✓"
+# Multilingual line: Cyrillic, CJK, an emoji outside the BMP and a combining accent.
+MULTILINGUAL_TEXT = "Привет · 漢字 · 🚚 · e\u0301 · it’s"
+# The queue runs PowerShell commands only in PowerShell 7.
+PWSH = shutil.which("pwsh")
+# Windows: run the queue under a fresh hidden console, whose code page is the OEM default
+# (e.g. ibm437), so the UTF-8 checks do not depend on the console the tests run in.
+FRESH_CONSOLE = {"creationflags": subprocess.CREATE_NO_WINDOW} if os.name == "nt" else {}
+
+
+def _default_locale_env(env):
+    """`env` without UTF-8 overrides, so Python uses the platform's own stdio encoding.
+
+    The original failure only shows with Windows' default (cp1252) stdin; a developer's
+    PYTHONUTF8/PYTHONIOENCODING would hide it.
+    """
+    return {k: v for k, v in env.items() if k not in ("PYTHONUTF8", "PYTHONIOENCODING")}
+
+
+def _hook_wrapped(tool, command):
+    """The command the PreToolUse hook substitutes, fed UTF-8 JSON as Claude Code sends it."""
+    payload = json.dumps({"tool_name": tool, "tool_input": {"command": command}},
+                         ensure_ascii=False).encode("utf-8")
+    result = subprocess.run([sys.executable, str(HEAVY), "hook"], input=payload,
+                            capture_output=True, timeout=RUN_TIMEOUT,
+                            env=_default_locale_env(os.environ))
+    return json.loads(result.stdout)["hookSpecificOutput"]["updatedInput"]["command"]
+
+
+def _ps_literal(text):
+    """`text` as a PowerShell single-quoted literal (every single-quote character doubled)."""
+    return "'" + heavy.POWERSHELL_SINGLE_QUOTES.sub(lambda m: m.group() * 2, text) + "'"
+
+
+def _encoded_powershell(script):
+    return [PWSH, "-NoProfile", "-EncodedCommand",
+            base64.b64encode(script.encode("utf-16-le")).decode("ascii")]
 
 
 class IsHeavyTests(unittest.TestCase):
@@ -143,12 +185,15 @@ class RunTests(unittest.TestCase):
             self.assertLess(time.monotonic(), deadline, f"worker {pid} survived cleanup")
             time.sleep(0.01)
 
-    def _wait_marker(self, marker):
+    def _wait_marker(self, marker, proc=None):
         deadline = time.monotonic() + START_TIMEOUT
         while True:
             try:
                 return json.loads(marker.read_text())
             except (FileNotFoundError, ValueError):
+                if proc is not None and proc.poll() is not None:
+                    _, error = proc.communicate(timeout=3)
+                    self.fail(f"worker exited before its marker (exit {proc.returncode}): {error}")
                 self.assertLess(time.monotonic(), deadline, "worker never started")
                 time.sleep(0.01)
 
@@ -184,7 +229,7 @@ class RunTests(unittest.TestCase):
                  f"time.sleep({LOCKED_SLOT_COMMAND_SECONDS})")
         # Keep a shell ancestor: cancellation must clean the grandchild too.
         holder = self._spawn(self._python_command(code) + "; wait")
-        self.worker_pids.append(self._wait_marker(marker)["pid"])
+        self.worker_pids.append(self._wait_marker(marker, holder)["pid"])
         return holder
 
     def _intervals(self, log):
@@ -222,7 +267,6 @@ class RunTests(unittest.TestCase):
     def test_two_slots_allow_at_most_two(self):
         self.assertLessEqual(self._concurrency_peak(2), 2)
 
-    @unittest.skipIf(os.name == "nt", "POSIX supervisor stops the workload")
     def test_killed_holder_frees_slot(self):
         holder = self._hold_slot()
         worker = self.worker_pids[-1]
@@ -234,6 +278,35 @@ class RunTests(unittest.TestCase):
         self.assertEqual(proc.returncode, 0)
         self.assertLess(time.time() - start, 5)
         self._wait_dead(worker)
+
+    def test_execution_deadline_kills_owned_worker_and_releases_slot(self):
+        marker = Path(self.dir, "timed.json")
+        code = ("import os,time,json;from pathlib import Path;"
+                f"Path({marker.as_posix()!r}).write_text(json.dumps({{'pid':os.getpid()}}));time.sleep(30)")
+        holder = self._spawn(self._python_command(code), AW_HEAVY_SHELL_SECONDS="3")
+        worker = self._wait_marker(marker, holder)["pid"]
+        self.worker_pids.append(worker)
+        _, error = holder.communicate(timeout=RUN_TIMEOUT)
+        self.assertEqual(holder.returncode, heavy.EXIT_EXECUTION_TIMEOUT, error)
+        self.assertIn("execution expired", error)
+        self._wait_dead(worker)
+        following = self._spawn("exit 0", AW_HEAVY_MAX_WAIT="0")
+        following.communicate(timeout=RUN_TIMEOUT)
+        self.assertEqual(following.returncode, 0)
+
+    @unittest.skipUnless(os.name == "nt", "Windows foreground pipe cleanup")
+    def test_windows_detached_descendant_cannot_hold_foreground_result_pipe(self):
+        marker = Path(self.dir, "detached.json")
+        worker = ("import os,time,json;from pathlib import Path;"
+                  f"Path({marker.as_posix()!r}).write_text(json.dumps({{'pid':os.getpid()}}));time.sleep(5)")
+        command = f"import subprocess,sys;subprocess.Popen([sys.executable,'-c',{worker!r}],close_fds=False)"
+        holder = self._spawn(self._python_command(command), AW_HEAVY_SHELL_SECONDS="10")
+        child = self._wait_marker(marker, holder)["pid"]
+        self.worker_pids.append(child)
+        holder.communicate(timeout=RUN_TIMEOUT)
+        self.assertEqual(holder.returncode, 0)
+        self.assertTrue(self._pid_alive(child), "owned foreground returned after the detached child's natural exit")
+        self._wait_dead(child)
 
     @unittest.skipIf(os.name == "nt", "POSIX signal delivery")
     def test_killed_wrapper_keeps_slot_until_resistant_worker_stops(self):
@@ -265,12 +338,9 @@ class RunTests(unittest.TestCase):
         self.assertIn("waiting for a slot", waiter.stderr.readline())
         waiter.kill()
         waiter.communicate(timeout=RUN_TIMEOUT)
-        if os.name == "nt":
-            # Windows has no workload supervisor; the fixture must close inherited pipes.
-            os.kill(self.worker_pids[-1], signal.SIGTERM)
-            self._wait_dead(self.worker_pids[-1])
         holder.kill()
         holder.communicate(timeout=RUN_TIMEOUT)
+        self._wait_dead(self.worker_pids[-1])
         following = self._spawn("exit 0")
         following.communicate(timeout=RUN_TIMEOUT)
         self.assertEqual(following.returncode, 0)
@@ -386,6 +456,138 @@ class RunTests(unittest.TestCase):
         self.assertEqual(proc.stdout.splitlines(), ["a  b", 'c"d'])
         self.assertEqual(proc.returncode, 0)
 
+    def test_unicode_file_edit_and_gradle_survive_the_hook_end_to_end(self):
+        """A command that edits a file and runs Gradle keeps its text byte for byte."""
+        out = Path(self.dir, "edited.md")
+        command = (f"cat > '{out.as_posix()}' <<'EOF'\n{UNICODE_TEXT}\nEOF\n"
+                   "true || ./gradlew test")
+        wrapped = _hook_wrapped("Bash", command)
+        bash = shutil.which("bash", path=SHELL_DIR) or SHELL
+        proc = subprocess.run([bash, "-c", wrapped], env=self._env(),
+                              capture_output=True, timeout=RUN_TIMEOUT)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(out.read_bytes().replace(b"\r\n", b"\n"),
+                         (UNICODE_TEXT + "\n").encode("utf-8"))
+
+    @unittest.skipUnless(PWSH, "no PowerShell")
+    def test_powershell_file_edit_and_gradle_survive_the_hook_end_to_end(self):
+        """The incident shape in PowerShell: edit Greek docs, then build, through the queue.
+
+        Covers the hook's stdin, the typographic quotes in the wrapper literal and the
+        PowerShell edition the queue runs (5.1 wrote Set-Content as ANSI: Greek became `?`).
+        """
+        created, edited = Path(self.dir, "created.md"), Path(self.dir, "edited.md")
+        edited.write_bytes(f"{UNICODE_TEXT}\nold\n".encode("utf-8"))
+        literal = _ps_literal
+        command = (f"Set-Content -LiteralPath '{created}' -Value {literal(UNICODE_TEXT)}\n"
+                   f"(Get-Content -LiteralPath '{edited}') -replace 'old',{literal(MULTILINGUAL_TEXT)} |"
+                   f" Set-Content -LiteralPath '{edited}'\n"
+                   "if ($false) {\n./gradlew test\n}")
+        wrapped = _hook_wrapped("PowerShell", command)
+        proc = subprocess.run(_encoded_powershell(wrapped), env=self._env(),
+                              capture_output=True, timeout=RUN_TIMEOUT)
+        self.assertEqual(proc.returncode, 0, proc.stderr.decode("utf-8", "backslashreplace"))
+        self.assertEqual(created.read_bytes().replace(b"\r\n", b"\n"),
+                         f"{UNICODE_TEXT}\n".encode("utf-8"))
+        self.assertEqual(edited.read_bytes().replace(b"\r\n", b"\n"),
+                         f"{UNICODE_TEXT}\n{MULTILINGUAL_TEXT}\n".encode("utf-8"))
+
+    def test_multiline_temp_script_stdout_and_stderr_keep_utf8_bytes(self):
+        """A multiline command writes a temporary script, runs it and builds: every byte survives."""
+        script, out = Path(self.dir, "edit_docs.py"), Path(self.dir, "docs.md")
+        body = (f"import sys\ntext = {UNICODE_TEXT!r} + '\\n' + {MULTILINGUAL_TEXT!r}\n"
+                f"open({out.as_posix()!r}, 'w', encoding='utf-8', newline='\\n').write(text + '\\n')\n"
+                "sys.stdout.buffer.write(('OUT ' + text + '\\n').encode('utf-8'))\n"
+                "sys.stderr.buffer.write(('ERR ' + text + '\\n').encode('utf-8'))\n")
+        command = (f"cat > '{script.as_posix()}' <<'EOF'\n{body}EOF\n"
+                   f"{shlex.quote(sys.executable.replace(chr(92), '/'))} '{script.as_posix()}'\n"
+                   "true || ./gradlew test")
+        bash = shutil.which("bash", path=SHELL_DIR) or SHELL
+        proc = subprocess.run([bash, "-c", _hook_wrapped("Bash", command)],
+                              env=_default_locale_env(self._env()),
+                              capture_output=True, timeout=RUN_TIMEOUT)
+        text = f"{UNICODE_TEXT}\n{MULTILINGUAL_TEXT}\n"
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(script.read_bytes().replace(b"\r\n", b"\n"), body.encode("utf-8"))
+        self.assertEqual(out.read_bytes(), text.encode("utf-8"))
+        self.assertEqual(proc.stdout.replace(b"\r\n", b"\n"), f"OUT {text}".encode("utf-8"))
+        self.assertEqual(proc.stderr.replace(b"\r\n", b"\n"), f"ERR {text}".encode("utf-8"))
+
+    def test_shell_handover_round_trips_unicode(self):
+        """Serialization into the shell: bash env var and PowerShell -EncodedCommand are exact."""
+        command = f"echo '{UNICODE_TEXT}'\necho '{MULTILINGUAL_TEXT}'"
+        with mock.patch.object(heavy, "IS_WINDOWS", True):
+            _argv, env = heavy._shell_argv("bash", command)
+        self.assertEqual(env[heavy.ENV_BASH_CMD], command)
+        argv, _env = heavy._shell_argv("powershell", command)
+        self.assertEqual(base64.b64decode(argv[-1]).decode("utf-16-le"),
+                         heavy.POWERSHELL_UTF8_PRELUDE + command)
+
+    @unittest.skipUnless(PWSH, "no PowerShell 7")
+    def test_powershell_stdout_stderr_and_exit_code_keep_utf8_in_any_console(self):
+        """The queue's own PowerShell child writes UTF-8, not the console's OEM code page."""
+        python = sys.executable
+        command = "\n".join([
+            f"Write-Output {_ps_literal(UNICODE_TEXT)}",
+            f"[Console]::Error.WriteLine({_ps_literal(MULTILINGUAL_TEXT)})",
+            # Native output passed through, and native output captured and re-emitted.
+            f"& '{python}' -c \"import sys; sys.stdout.buffer.write(chr(0x3b1).encode() + b'\\n')\"",
+            f"$captured = & '{python}' -c \"import sys; sys.stdout.buffer.write(chr(0x3b2).encode())\"",
+            "Write-Output \"captured=$captured\"",
+            "exit 3",
+        ])
+        proc = subprocess.run([sys.executable, str(HEAVY), "run", "--shell", "powershell", "--",
+                               command], env=_default_locale_env(self._env()),
+                              capture_output=True, timeout=RUN_TIMEOUT, **FRESH_CONSOLE)
+        self.assertEqual(proc.returncode, 3, proc.stderr)
+        self.assertEqual(proc.stdout.replace(b"\r\n", b"\n"),
+                         f"{UNICODE_TEXT}\nα\ncaptured=β\n".encode("utf-8"))
+        self.assertEqual(proc.stderr.replace(b"\r\n", b"\n"),
+                         f"{MULTILINGUAL_TEXT}\n".encode("utf-8"))
+
+    def test_missing_pwsh_fails_fast_and_never_falls_back_to_powershell_5(self):
+        def which(name, *args, **kwargs):
+            return None if name == heavy.PWSH else f"C:/fake/{name}.exe"
+        for env in ({heavy.ENV_HELD: "", heavy.ENV_RAW: "1"}, {heavy.ENV_HELD: "1"}, {heavy.ENV_HELD: ""}):
+            with self.subTest(env=env), mock.patch.object(heavy.shutil, "which", which), \
+                    mock.patch.object(heavy.subprocess, "Popen") as popen, \
+                    mock.patch.object(heavy, "acquire_slot") as acquire, \
+                    mock.patch.dict(os.environ, env), \
+                    mock.patch.object(sys, "stderr", io.StringIO()) as err:
+                self.assertEqual(heavy.run_heavy("powershell", "Write-Output x"),
+                                 heavy.EXIT_SHELL_MISSING)
+                popen.assert_not_called()
+                acquire.assert_not_called()
+                self.assertIn("PowerShell 7 (pwsh) is required", err.getvalue())
+                self.assertIn("--shell bash", err.getvalue())
+
+    @unittest.skipIf(shutil.which("pwsh", path=SHELL_DIR), "pwsh shares the shell directory")
+    def test_missing_pwsh_cli_reports_and_runs_nothing(self):
+        marker = Path(self.dir, "ran.txt")
+        env = dict(self._env(), PATH=SHELL_DIR)
+        proc = subprocess.run([sys.executable, str(HEAVY), "run", "--shell", "powershell", "--",
+                               f"Set-Content -LiteralPath '{marker}' -Value x"],
+                              env=env, capture_output=True, timeout=RUN_TIMEOUT, cwd=self.dir)
+        self.assertEqual(proc.returncode, heavy.EXIT_SHELL_MISSING)
+        self.assertIn(b"PowerShell 7 (pwsh) is required", proc.stderr)
+        self.assertFalse(marker.exists())
+
+    def test_status_reports_a_unicode_command(self):
+        """Slot info is JSON round-tripped and printed as UTF-8, whatever the console code page."""
+        command = f"echo '{UNICODE_TEXT}' && npm test"
+        Path(self.dir, "slot-0.json").write_text(json.dumps(
+            {"pid": 1, "command": command, "cwd": self.dir, "started": time.time()}),
+            encoding="utf-8")
+        held = open(Path(self.dir, "slot-0.lock"), "a+b")
+        self.addCleanup(held.close)
+        self.assertTrue(heavy._try_lock(held))
+        self.addCleanup(heavy._unlock, held)
+        proc = subprocess.run([sys.executable, str(HEAVY), "status"],
+                              env=_default_locale_env(self._env()),
+                              capture_output=True, timeout=RUN_TIMEOUT)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn(f"cmd={command}", proc.stdout.decode("utf-8"))
+
     def test_status_shows_busy_and_free(self):
         proc = subprocess.run([sys.executable, str(HEAVY), "status"], env=self._env(),
                               capture_output=True, text=True, timeout=RUN_TIMEOUT)
@@ -398,6 +600,12 @@ class RunTests(unittest.TestCase):
 
 
 class WindowsPathTests(unittest.TestCase):
+    def test_detached_powershell_launch_does_not_confuse_child_argument_with_wait(self):
+        self.assertTrue(heavy.retained_pipe_risk('Start-Process pwsh -NoNewWindow -ArgumentList "-Wait"'))
+        self.assertTrue(heavy.retained_pipe_risk('Start-Process pwsh -RedirectStandardOutput log -Wait:$false'))
+        self.assertFalse(heavy.retained_pipe_risk('Start-Process pwsh -NoNewWindow -Wait'))
+        self.assertFalse(heavy.retained_pipe_risk('Start-Process pwsh -WindowStyle Hidden'))
+
     def test_windows_runs_in_process_without_supervisor(self):
         with mock.patch.object(heavy, "IS_WINDOWS", True), \
                 mock.patch.dict(os.environ, {heavy.ENV_HELD: "", heavy.ENV_RAW: "1"}), \
@@ -434,6 +642,41 @@ class SummaryRunTests(unittest.TestCase):
     def _log_files(self):
         return sorted(self.logs.rglob("*.log"))
 
+    def test_unicode_output_is_kept_and_undecodable_bytes_are_never_replaced(self):
+        proc = self._run(f"printf '%s\\n' '{UNICODE_TEXT}'; printf 'bad \\377 byte\\n'; exit 1")
+        self.assertEqual(proc.returncode, 1, proc.stderr)
+        self.assertIn(UNICODE_TEXT, proc.stdout)
+        self.assertIn("\\xff", proc.stdout)
+        self.assertNotIn("\ufffd", proc.stdout)
+
+    def test_log_keeps_stdout_and_stderr_bytes(self):
+        """The full log, the queue's own record, holds both streams' UTF-8 bytes unchanged."""
+        proc = self._run(f"printf '%s\\n' '{UNICODE_TEXT}'; printf '%s\\n' '{MULTILINGUAL_TEXT}' >&2; exit 2")
+        self.assertEqual(proc.returncode, 2, proc.stderr)
+        log = self._log_files()[0].read_bytes()
+        self.assertIn(f"{UNICODE_TEXT}\n".encode("utf-8"), log)
+        self.assertIn(f"{MULTILINGUAL_TEXT}\n".encode("utf-8"), log)
+
+    @unittest.skipUnless(PWSH, "no PowerShell 7")
+    def test_powershell_log_and_summary_keep_utf8_in_any_console(self):
+        command = (f"Write-Output {_ps_literal(UNICODE_TEXT)}\n"
+                   f"[Console]::Error.WriteLine({_ps_literal(MULTILINGUAL_TEXT)})\n"
+                   # PowerShell's error stream: plain text, not CLIXML (_x000D__x000A_ escapes).
+                   f"Write-Error {_ps_literal('E ' + UNICODE_TEXT)}\nexit 1")
+        proc = subprocess.run(
+            [sys.executable, str(HEAVY), "run", "--shell", "powershell", "--", command],
+            env=_default_locale_env(self._env()), capture_output=True, timeout=RUN_TIMEOUT,
+            cwd=self.dir, **FRESH_CONSOLE)
+        self.assertEqual(proc.returncode, 1, proc.stderr)
+        log = self._log_files()[0].read_bytes().replace(b"\r\n", b"\n")
+        self.assertIn(f"{UNICODE_TEXT}\n".encode("utf-8"), log)
+        self.assertIn(f"{MULTILINGUAL_TEXT}\n".encode("utf-8"), log)
+        self.assertIn(f"E {UNICODE_TEXT}".encode("utf-8"), log)
+        self.assertNotIn(b"CLIXML", log)
+        summary = proc.stdout.decode("utf-8")
+        self.assertIn(UNICODE_TEXT, summary)
+        self.assertNotIn("\ufffd", summary)
+
     def test_success_prints_one_line_and_keeps_full_log(self):
         proc = self._run("printf 'noise\\nTests:       2 passed, 2 total\\n'")
         self.assertEqual(proc.returncode, 0, proc.stderr)
@@ -461,6 +704,39 @@ class SummaryRunTests(unittest.TestCase):
         self.assertEqual(proc.returncode, 4)
         self.assertIn("exit 4", proc.stdout)
         self.assertIn("something broke", proc.stdout)
+
+    def test_no_secrets_in_either_stream_summary_log_or_name(self):
+        for flags, env in [((), {}), (("--raw",), {}), ((), {heavy.ENV_RAW: "1"}),
+                           ((), {heavy.ENV_HELD: "1"})]:
+            with self.subTest(flags=flags, env=env):
+                command = ("echo 'password=syntheticXYZ'; echo 'Cookie: sid=syntheticXYZ; x=syntheticXYZ' >&2; "
+                           "echo 'Set-Cookie: id=syntheticXYZ'; echo 'Authorization: Basic syntheticXYZ'; "
+                           "echo 'Main.kt:17: error: failed'; exit 9")
+                proc = self._run(command, *flags, **env)
+                self.assertEqual(proc.returncode, 9)
+                self.assertIn("Main.kt:17", proc.stdout)
+                self.assertNotIn("syntheticXYZ", proc.stdout + proc.stderr)
+                for log in self._log_files():
+                    self.assertNotIn("syntheticXYZ", log.name + log.read_text(encoding="utf-8"))
+                    self.assertIn("Main.kt:17", log.read_text(encoding="utf-8"))
+        self.assertEqual(len(self._log_files()), 1)
+
+    def test_stream_masks_before_writing_and_withholds_on_failure(self):
+        import redact
+        output = io.BytesIO()
+        source = io.BytesIO(b"password=short\nCookie: user=private\n")
+        redact.stream(source, output)
+        self.assertNotIn(b"short", output.getvalue())
+        self.assertNotIn(b"private", output.getvalue())
+        source.seek(0)
+        output = io.BytesIO()
+        with mock.patch.object(redact.Masker, "line", side_effect=ValueError("private")):
+            redact.stream(source, output)
+            self.assertNotIn("private", heavy._safe_text("private"))
+        self.assertIn(b"withheld", output.getvalue())
+        self.assertNotIn(b"private", output.getvalue())
+        self.assertNotIn(b"short", output.getvalue())
+        self.assertEqual(source.read(), b"")
 
     def test_raw_flag_and_env_print_raw_output(self):
         for flags, extra in ((("--raw",), {}), ((), {heavy.ENV_RAW: "1"})):
@@ -504,6 +780,13 @@ class SummaryRunTests(unittest.TestCase):
 
 
 class HookTests(unittest.TestCase):
+    def test_gradle_and_python_tests_are_wrapped_once(self):
+        for tool, command in (("PowerShell", r".\gradlew.bat testDebugUnitTest"),
+                              ("Bash", "./gradlew lint"), ("Bash", "python -m unittest discover tests")):
+            wrapped = heavy.wrapped_or_none(tool, command)
+            self.assertIsNotNone(wrapped)
+            self.assertIsNone(heavy.wrapped_or_none(tool, wrapped))
+
     def _hook(self, stdin):
         return subprocess.run([sys.executable, str(HEAVY), "hook"], input=stdin,
                               capture_output=True, text=True, timeout=RUN_TIMEOUT)
@@ -541,6 +824,37 @@ class HookTests(unittest.TestCase):
         self.assertIn("--shell bash -- 'npm test'", wrap("npm test"))
         self.assertEqual(wrap("git status"), "")
         self.assertEqual(wrap(wrap("npm test")), "")
+
+    def test_unicode_command_survives_the_hook(self):
+        command = f"printf '%s' '{UNICODE_TEXT}' > out.md && npm test"
+        wrapped = _hook_wrapped("Bash", command)
+        self.assertIn(UNICODE_TEXT, wrapped)
+        self.assertNotIn("\ufffd", wrapped)
+        self.assertEqual(wrapped.encode("utf-8", "strict").decode("utf-8"), wrapped)  # no lone surrogates
+
+    def test_unicode_powershell_command_survives_the_hook(self):
+        command = f"Set-Content out.md \"{UNICODE_TEXT}\"; npm test"
+        wrapped = _hook_wrapped("PowerShell", command)
+        # Every single-quote character PowerShell recognizes (' ‘ ’ ‚ ‛) is doubled in the literal.
+        literal = command.replace("‘", "‘‘").replace("’", "’’")
+        self.assertTrue(wrapped.startswith(f"$env:{heavy.ENV_CMD} = '{literal}'; "), wrapped)
+
+    def test_invalid_utf8_stdin_leaves_the_command_unwrapped(self):
+        payload = b'{"tool_name": "Bash", "tool_input": {"command": "npm test \xff"}}'
+        result = subprocess.run([sys.executable, str(HEAVY), "hook"], input=payload,
+                                capture_output=True, timeout=RUN_TIMEOUT)
+        self.assertEqual((result.returncode, result.stdout), (0, b""))
+        self.assertIn(b"not valid UTF-8", result.stderr)
+
+    def test_wrap_cli_keeps_unicode(self):
+        command = f"printf '%s' '{UNICODE_TEXT}' && npm test"
+        result = subprocess.run([sys.executable, str(HEAVY), "wrap", "bash"],
+                                input=command.encode("utf-8"), capture_output=True,
+                                timeout=RUN_TIMEOUT)
+        self.assertIn(UNICODE_TEXT, result.stdout.decode("utf-8"))
+        bad = subprocess.run([sys.executable, str(HEAVY), "wrap", "bash"],
+                             input=b"npm test \xff", capture_output=True, timeout=RUN_TIMEOUT)
+        self.assertEqual((bad.returncode, bad.stdout), (0, b""))
 
     def test_non_heavy_is_silent(self):
         result = self._hook(self._payload("ls -la"))
