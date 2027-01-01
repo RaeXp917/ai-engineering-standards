@@ -11,6 +11,7 @@ import sys
 import tempfile
 import tomllib
 import unittest
+from unittest import mock
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
@@ -80,7 +81,7 @@ class ClaudeCodeDeployTests(DeployCase):
             self.assertIn("model: claude-sonnet-5-5", text, role)
         self.assertFalse((self.target / "agents" / "lead.md").exists())
 
-    def test_retired_tier_agents_are_removed_without_local_snapshots(self):
+    def test_historical_names_do_not_establish_agent_ownership(self):
         agents = self.target / "agents"
         agents.mkdir(parents=True)
         for name in ("senior", "mid", "junior"):
@@ -88,7 +89,7 @@ class ClaudeCodeDeployTests(DeployCase):
         (agents / "electron-pro.md").write_text("user agent", encoding="utf-8")
         self.assertOk(self.deploy("claude-code", self.target))
         for name in ("senior", "mid", "junior"):
-            self.assertFalse((agents / f"{name}.md").exists(), name)
+            self.assertEqual((agents / f"{name}.md").read_text(), "old", name)
         self.assertFalse((self.target / ".deploy-backups").exists())
         self.assertTrue((agents / "electron-pro.md").exists())
 
@@ -108,9 +109,9 @@ class ClaudeCodeDeployTests(DeployCase):
         self.assertOk(self.deploy("claude-code", self.target))
         settings = json.loads((self.target / "settings.json").read_text(encoding="utf-8"))
         entries = settings["hooks"]["SessionStart"]
-        self.assertEqual(len(entries), 1)
-        command = entries[0]["hooks"][0]["command"]
-        self.assertIn('worktrees.py" list --quiet', command)
+        commands = [handler["command"] for group in entries for handler in group["hooks"]]
+        self.assertEqual(sum('worktrees.py" list --quiet' in command for command in commands), 1)
+        self.assertEqual(sum('watchdog_claude.py"' in command for command in commands), 1)
         self.assertNotIn("model", settings)  # no Lead model chosen in settings.toml
 
     def write_settings(self, text):
@@ -145,13 +146,14 @@ class ClaudeCodeDeployTests(DeployCase):
         self.assertIn("PreToolUse", settings["hooks"])
         self.assertNotIn("Reminder: set the Lead", result.stdout)
 
-    def test_missing_or_invalid_settings_fall_back_to_profile(self):
+    def test_only_missing_settings_fall_back_to_profile(self):
         result = self.deploy("claude-code", self.target)
         self.assertOk(result)
         self.assertIn("run /setup to choose", result.stdout)
         self.write_settings("not = [valid")
         result = self.deploy("claude-code", self.target)
-        self.assertOk(result)
+        self.assertEqual(result.returncode, 2)
+        self.assertNotIn("Done", result.stdout)
         self.assertIn("is not valid TOML", result.stdout)
         self.assertIn("model: claude-sonnet-5-5",
                       (self.target / "agents" / "executor.md").read_text(encoding="utf-8"))
@@ -182,8 +184,9 @@ class ClaudeCodeDeployTests(DeployCase):
         self.target.mkdir(parents=True)
         (self.target / "settings.json").write_text("{ not json", encoding="utf-8")
         result = self.deploy("claude-code", self.target)
-        self.assertOk(result)
-        self.assertIn("queue hook NOT installed", result.stdout)
+        self.assertEqual(result.returncode, 2)
+        self.assertNotIn("Done", result.stdout)
+        self.assertIn("not valid JSON", result.stdout)
         self.assertEqual((self.target / "settings.json").read_text(encoding="utf-8"), "{ not json")
 
     def test_no_hook_flag_still_disables_attribution_without_adding_hooks(self):
@@ -211,20 +214,20 @@ class ClaudeCodeDeployTests(DeployCase):
         merged = deploy.merge_settings(original, "queue", "worktrees", None, install_hooks=False)
         self.assertEqual(merged, {**original, "attribution": False})
 
-    def test_retired_team_skills_are_removed_without_local_snapshots(self):
+    def test_user_skill_with_old_team_name_survives(self):
         old = self.target / "skills" / "review-team"
         old.mkdir(parents=True)
         (old / "SKILL.md").write_text("old", encoding="utf-8")
         self.assertOk(self.deploy("claude-code", self.target))
-        self.assertFalse(old.exists())
+        self.assertEqual((old / "SKILL.md").read_text(), "old")
         self.assertFalse((self.target / ".deploy-backups").exists())
 
-    def test_retired_agent_orchestrator_is_removed_without_local_snapshots(self):
+    def test_user_skill_with_old_orchestrator_name_survives(self):
         old = self.target / "skills" / "agent-orchestrator"
         old.mkdir(parents=True)
         (old / "SKILL.md").write_text("old", encoding="utf-8")
         self.assertOk(self.deploy("claude-code", self.target))
-        self.assertFalse(old.exists())
+        self.assertEqual((old / "SKILL.md").read_text(), "old")
         self.assertFalse((self.target / ".deploy-backups").exists())
 
     def test_user_installed_skills_survive(self):
@@ -252,6 +255,18 @@ class CodexDeployTests(DeployCase):
         self.assertNotIn("# Performance", text)  # on demand now
         self.assertNotIn("@guidelines/", text)
         self.assertNotIn("name: lead", text)  # frontmatter stripped when inlining
+
+    def test_owner_hook_trust_survives_redeploy_but_inline_hooks_conflict(self):
+        self.target.mkdir(parents=True)
+        config = self.target / "config.toml"
+        trust = "[hooks.state.'hooks.json:pre_tool_use:0:0']\ntrusted_hash = \"sha256:abc\"\n"
+        config.write_text(trust, encoding="utf-8")
+        self.assertOk(self.deploy("codex", self.target))
+        self.assertTrue(config.read_text(encoding="utf-8").startswith(trust))
+        config.write_text(trust + "\n[[hooks.PreToolUse]]\nmatcher = \"Bash\"\n", encoding="utf-8")
+        result = self.deploy("codex", self.target)
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("inline hooks conflict", result.stdout)
 
     def test_agents_are_valid_toml_and_inherit_model_when_profile_empty(self):
         self.assertOk(self.deploy("codex", self.target, "--profile", "local"))
@@ -332,7 +347,8 @@ class CodexDeployTests(DeployCase):
         original = '[sandbox_workspace_write]\nwritable_roots = [\n  "/elsewhere",\n]\n'
         (self.target / "config.toml").write_text(original, encoding="utf-8")
         result = self.deploy("codex", self.target)
-        self.assertOk(result)
+        self.assertEqual(result.returncode, 2)
+        self.assertNotIn("Done", result.stdout)
         self.assertIn("yourself", result.stdout)
         self.assertEqual((self.target / "config.toml").read_text(encoding="utf-8"), original)
 
@@ -340,7 +356,8 @@ class CodexDeployTests(DeployCase):
         self.target.mkdir()
         (self.target / "config.toml").write_text("not = [valid", encoding="utf-8")
         result = self.deploy("codex", self.target)
-        self.assertOk(result)
+        self.assertEqual(result.returncode, 2)
+        self.assertNotIn("Done", result.stdout)
         self.assertIn("not valid TOML", result.stdout)
         self.assertEqual((self.target / "config.toml").read_text(encoding="utf-8"), "not = [valid")
 
@@ -421,12 +438,14 @@ class OpencodeDeployTests(DeployCase):
         (memory / "settings.toml").write_text(
             f'[models.opencode]\nlead = "{lead}"\n', encoding="utf-8")
 
-    def test_config_gets_auto_permission_and_keeps_other_keys(self):
+    def test_config_preserves_permission_and_other_keys(self):
         self.target.mkdir(parents=True)
-        (self.target / "opencode.json").write_text('{"theme": "dark"}', encoding="utf-8")
-        self.assertOk(self.deploy("opencode", self.target))
+        (self.target / "opencode.json").write_text('{"theme": "dark", "permission": {"bash": "ask"}}',
+                                                    encoding="utf-8")
+        for _ in range(2):
+            self.assertOk(self.deploy("opencode", self.target))
         config = json.loads((self.target / "opencode.json").read_text(encoding="utf-8"))
-        self.assertEqual(config["permission"], "allow")
+        self.assertEqual(config["permission"], {"bash": "ask"})
         self.assertEqual(config["theme"], "dark")
         self.assertNotIn("model", config)  # no Lead chosen in settings.toml
         self.assertEqual(config["mcp"]["code-review-graph"],
@@ -434,7 +453,7 @@ class OpencodeDeployTests(DeployCase):
 
     def test_profile_mcp_keeps_user_servers(self):
         merged = deploy.merge_opencode_config(
-            {"mcp": {"mine": {"type": "remote", "url": "https://x"}}}, None, None,
+            {"mcp": {"mine": {"type": "remote", "url": "https://x"}}}, None,
             {"code-review-graph": {"type": "local", "command": ["code-review-graph", "serve"]}})
         self.assertEqual(sorted(merged["mcp"]), ["code-review-graph", "mine"])
 
@@ -456,9 +475,10 @@ class OpencodeDeployTests(DeployCase):
         self.target.mkdir(parents=True)
         (self.target / "opencode.json").write_text("{broken", encoding="utf-8")
         result = self.deploy("opencode", self.target)
-        self.assertOk(result)
+        self.assertEqual(result.returncode, 2)
         self.assertIn("not valid JSON", result.stdout)
         self.assertEqual((self.target / "opencode.json").read_text(encoding="utf-8"), "{broken")
+        self.assertFalse((self.target / "AGENTS.md").exists())
 
     @unittest.skipUnless(shutil.which("node"), "node not installed")
     def test_plugin_v2_shell_hook_wraps_heavy_commands_only(self):
@@ -484,7 +504,7 @@ class OpencodeDeployTests(DeployCase):
         self.assertEqual(out["id"], "agent-workflows-heavy-queue")
         self.assertEqual(out["name"], "create.before")
         self.assertIn("heavy.py", out["heavy"]["command"])
-        self.assertEqual(out["heavy"]["timeout"], 600000)
+        self.assertGreaterEqual(out["heavy"]["timeout"], (480 + 20 * 60) * 1000)
         self.assertEqual(out["noLimit"]["timeout"], 0)  # 0 = no limit, kept
         self.assertEqual(out["cheap"], {"command": "ls", "shell": "/bin/bash", "timeout": 120000})
         self.assertEqual(out["cmd"]["command"], "npm test")  # cmd is not wrapped
@@ -623,6 +643,148 @@ class DeployedLinkTests(DeployCase):
 
     def test_codex_guidance_links_resolve_after_inlining(self):
         self.assertEqual(self.broken_links(self.deployed_guidance("codex")), [])
+
+
+class PreflightTests(DeployCase):
+    def assertRejected(self, tool, filename, content, field, *args):
+        target = self.home / ("." + tool)
+        path = target / filename
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content, encoding="utf-8")
+        before = {p: p.read_bytes() if p.is_file() else None for p in self.home.rglob("*")}
+        result = self.deploy(tool, target, *args)
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        self.assertNotIn("Done", result.stdout)
+        self.assertIn(path.name, result.stdout)
+        self.assertIn(field, result.stdout)
+        self.assertEqual(before, {p: p.read_bytes() if p.is_file() else None for p in self.home.rglob("*")})
+
+    def test_bad_user_settings_never_touch_destinations(self):
+        for key, value in (("max_parallel", "true"), ("max_parallel", "0"),
+                           ("heavy_log_keep", "-1"), ("heavy_log_keep", "1.5"),
+                           ("min_free_disk_gb", "nan"), ("min_free_disk_gb", "inf"),
+                           ("min_free_disk_gb", "-1"), ("min_free_disk_gb", "false"),
+                           ("models.codex", "5"), ("models.claude-code.reviewer", "true"),
+                           ("models.codex.executor", '"x\\nmodel = bad"')):
+            with self.subTest(key=key, value=value):
+                self.assertRejected("codex", "../.agent-memory/settings.toml", f"{key} = {value}", key)
+
+    def test_malformed_client_config_has_no_side_effects(self):
+        for tool, filename, data, field in (
+                ("claude-code", "settings.json", "[]", "object"),
+                ("claude-code", "settings.json", '{"hooks":{"PreToolUse":[{}]}}', "PreToolUse"),
+                ("claude-code", "settings.json", '{"disableAllHooks":"no"}', "disableAllHooks"),
+                ("claude-code", "settings.json", '{"disableAllHooks":true}', "disableAllHooks"),
+                ("claude-code", "settings.json", '{"permissions":{"deny":false}}', "permissions"),
+                ("codex", "config.toml", "sandbox_workspace_write = 1", "sandbox_workspace_write"),
+                ("codex", "config.toml", "sandbox_workspace_write.writable_roots=[true]", "writable_roots"),
+                ("codex", "config.toml", "features.hooks=false", "hooks"),
+                ("codex", "config.toml", "model = 1", "model"),
+                ("codex", "config.toml", "model = ", "TOML")):
+            with self.subTest(data=data):
+                self.assertRejected(tool, filename, data, field)
+
+    def test_bad_hook_file_and_required_sources(self):
+        self.assertRejected("codex", "hooks.json", '{"hooks":false}', "hooks")
+        with mock.patch.object(deploy, "AGENT_PROTOCOL", self.home / "missing.md"):
+            worker = deploy.Deployer(deploy.TOOLS["codex"], self.home / "fresh", profile="openai",
+                                     link=False, dry_run=False, hook=True)
+            with self.assertRaisesRegex(ValueError, "missing.md"):
+                worker.run()
+            self.assertFalse(worker.target.exists())
+
+    def test_invalid_role_fails_before_first_write(self):
+        for source in ("missing", "---\nname: lead\n---\ntext", "---\nname: lead\nbroken\n---\ntext",
+                       "---\nname: x\nname: lead\ndescription: bad\n---\ntext"):
+            with self.assertRaisesRegex(ValueError, "lead.md"):
+                deploy.split_frontmatter(source, "lead.md")
+        worker = deploy.Deployer(deploy.TOOLS["claude-code"], self.home / ".claude", profile="claude",
+                                 link=False, dry_run=False, hook=True)
+        original = Path.read_text
+
+        def bad_role(path, *args, **kwargs):
+            if path.name == "reviewer.md":
+                return "---\nname: reviewer\nbroken\n---\nbody"
+            return original(path, *args, **kwargs)
+
+        with mock.patch.object(Path, "read_text", bad_role), self.assertRaisesRegex(ValueError, "line 3"):
+            worker.run()
+        self.assertEqual(list(self.home.iterdir()), [])
+
+    def test_drive_root_and_derived_root_are_refused_in_dry_run(self):
+        for path in (Path(self.home.anchor), Path(self.home.anchor) / "unsafe-target"):
+            result = self.deploy("codex", path, "--dry-run")
+            self.assertNotEqual(result.returncode, 0)
+            self.assertNotIn("Done", result.stdout)
+
+    def test_modified_managed_agent_is_not_overwritten(self):
+        target = self.home / ".codex"
+        self.assertOk(self.deploy("codex", target))
+        path = target / "agents" / "reviewer.toml"
+        original = path.read_text("utf-8")
+        for changed in (original.replace("gpt-6-luna", "custom"), 'model_reasoning_effort = "high"\n' + original):
+            path.write_text(changed, encoding="utf-8")
+            result = self.deploy("codex", target)
+            self.assertEqual(result.returncode, 2, result.stdout)
+            self.assertEqual(path.read_text("utf-8"), changed)
+
+    def test_duplicate_managed_hooks_are_repaired_and_other_hooks_preserved(self):
+        target = self.home / ".claude"
+        self.assertOk(self.deploy("claude-code", target))
+        path = target / "settings.json"
+        settings = json.loads(path.read_text())
+        for groups in settings["hooks"].values():
+            groups.extend(groups[:])
+        other = {"hooks": [{"type": "command", "command": '"python" "other/guard.py" hook'}]}
+        settings["hooks"]["PreToolUse"].append(other)
+        settings["permissions"] = {"allow": ["Read(src/**)"]}
+        settings["effortLevel"] = "high"
+        path.write_text(json.dumps(settings))
+        self.assertOk(self.deploy("claude-code", target))
+        result = json.loads(path.read_text())
+        self.assertEqual(result["permissions"], settings["permissions"])
+        self.assertEqual(result["effortLevel"], "high")
+        self.assertIn(other, result["hooks"]["PreToolUse"])
+        expected = dict.fromkeys(deploy.WATCHDOG_EVENTS["claude-code"], 1)
+        expected.update(PreToolUse=4, PostToolUse=2, SessionStart=2)
+        self.assertEqual({name: len(groups) for name, groups in result["hooks"].items()}, expected)
+
+    def test_custom_agents_models_effort_and_hooks_survive_twice(self):
+        target = self.home / ".codex"
+        agents = target / "agents"
+        agents.mkdir(parents=True)
+        custom = 'model = "local"\nmodel_reasoning_effort = "high"\n'
+        for name in ("senior", "mid", "junior", "senior-high"):
+            (agents / f"{name}.toml").write_text(custom)
+        (target / "config.toml").write_text(custom + '[mcp_servers.code-review-graph]\ncommand="keep"\n')
+        original = {"hooks": [{"type": "command", "command": "custom"}]}
+        (target / "hooks.json").write_text(json.dumps({"hooks": {"PreToolUse": [original]}}))
+        for _ in range(2):
+            self.assertOk(self.deploy("codex", target))
+            self.assertTrue((target / "config.toml").read_text().startswith(custom))
+            self.assertIn("code-review-graph", (target / "config.toml").read_text())
+            hooks = json.loads((target / "hooks.json").read_text())["hooks"]["PreToolUse"]
+            self.assertIn(original, hooks)
+            self.assertEqual(len(hooks), 3)
+            for name in ("senior", "mid", "junior", "senior-high"):
+                self.assertEqual((agents / f"{name}.toml").read_text(), custom)
+
+    def test_rendered_operations_are_client_specific(self):
+        for name in ("claude-code", "codex"):
+            tool = deploy.TOOLS[name]
+            target = self.home / name
+            self.assertOk(self.deploy(name, target))
+            lead = (target / tool.instructions_file).read_text("utf-8")
+            role = (target / "agents" / ("executor" + tool.agent_ext)).read_text("utf-8")
+            self.assertIn("External content", lead)
+            for text in (lead, role):
+                self.assertNotIn("{{QUEUE}}", text)
+                self.assertNotIn("{{CLIENT}}", text)
+                self.assertEqual("PreToolUse hook wraps" in text, name == "claude-code")
+                self.assertEqual("heavy.py" in text, name == "codex")
+            self.assertEqual("SendMessage" in lead, name == "claude-code")
+            self.assertEqual("spawn_agent" in lead, name == "codex")
+            self.assertEqual("session_cost.py" in lead, name == "claude-code")
 
 
 class ArgumentTests(DeployCase):

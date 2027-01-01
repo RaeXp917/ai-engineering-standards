@@ -13,8 +13,8 @@ Renders core/ (rules, guidelines, roles, protocols, skills) for one harness:
                              sandbox (config.toml)
   opencode    -> ~/.config/opencode : AGENTS.md (inlined, plus notes for the Lead model
                              from adapters/opencode/models/), agents/<role>.md, skills/,
-                             a plugin routing heavy bash commands to the queue, and the
-                             profile's permission plus the chosen Lead model in opencode.json
+                             a plugin routing heavy shell commands to the queue and the
+                             chosen Lead model in opencode.json
 
 Role models and max_parallel come from profiles/<name>.toml, overridden by the
 user's ~/.agent-memory/settings.toml, overridden by --max-parallel. The scripts in
@@ -40,6 +40,8 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
+import tempfile
 import os
 import posixpath
 import re
@@ -56,7 +58,9 @@ PROFILES_DIR = REPO_ROOT / "profiles"
 RULES_FILE = CORE / "rules.md"
 AGENT_PROTOCOL = CORE / "protocols" / "agent-protocol.md"
 # Deployed together to ~/.agent-workflows/bin/ (heavy.py imports heavy_parsers).
-BIN_SCRIPTS = ("heavy.py", "heavy_parsers.py", "worktrees.py")
+BIN_SCRIPTS = ("heavy.py", "heavy_parsers.py", "worktrees.py", "text_integrity.py",
+               "redact.py", "guard.py", "UPSTREAM-LICENSE", "watchdog.py", "watchdog_toast.ps1",
+               "android_preflight.py", "heavy_windows.py")
 
 # core/ dirs the repo fully owns -> replaced wholesale at <target>/<name>.
 OWNED_DIRS = ("guidelines", "roles", "protocols")
@@ -70,13 +74,9 @@ MAX_PARALLEL_MARKER = "{{MAX_PARALLEL}}"
 DEFAULT_MAX_PARALLEL = 1
 # Roles that fall back to the profile's `specialist` model when they have no own entry.
 SPECIALIST_ROLES = ("reviewer", "security", "tester", "e2e", "ui-ux")
-# Tier agents replaced by executor/specialists/escalation; removed from old deploys.
-RETIRED_AGENTS = ("senior", "mid", "junior")
+# Unmanaged agents and skills have no reliable retirement record. Leave them alone.
 # The Lead is the main session, not a subagent; it is loaded via the instructions file.
 MAIN_SESSION_ROLE = "lead"
-# Skills folded into protocols/task-types.md; removed from old deploys.
-RETIRED_SKILLS = ("agent-orchestrator", "analyze-team", "feature-team", "implement-team",
-                  "refactor-team", "review-team", "security-team", "test-team")
 # Shared, harness-neutral home for the heavy queue (script + lock files).
 SHARED_DIRNAME = ".agent-workflows"
 # User-owned, tool-neutral memory. Deploy seeds missing files only and never touches existing ones.
@@ -93,7 +93,20 @@ OPENCODE_MODEL_NOTES = ADAPTERS / "opencode" / "models"
 OPENCODE_CONFIG_FILE = "opencode.json"
 OPENCODE_SCHEMA = "https://opencode.ai/config.json"
 HOOK_ID = "heavy.py\" hook"  # identifies our hook entry inside settings.json
-SESSION_HOOK_ID = "worktrees.py\" list"  # identifies our SessionStart hook entry
+SESSION_HOOK_ID = "worktrees.py\" list --quiet"  # identifies our SessionStart hook entry
+WATCHDOG_ADAPTER = {"claude-code": "watchdog_claude.py", "codex": "watchdog_codex.py"}
+WATCHDOG_EVENTS = {
+    "claude-code": {"SessionStart": None, "SessionEnd": None, "UserPromptSubmit": None,
+                    "PreToolUse": None, "PermissionRequest": None, "PermissionDenied": None,
+                    "PostToolUse": None, "PostToolUseFailure": None, "Stop": None,
+                    "StopFailure": None, "Interrupt": None, "MessageDisplay": None,
+                    "Elicitation": None, "ElicitationResult": None,
+                    "Notification": "permission_prompt|elicitation_dialog|elicitation_url_dialog|"
+                                    "elicitation_complete|elicitation_response|agent_needs_input"},
+    "codex": dict.fromkeys(("SessionStart", "SessionEnd", "UserPromptSubmit", "PreToolUse",
+                            "PermissionRequest", "PostToolUse", "PreModelRequest", "PostModelRequest",
+                            "Stop", "Interrupt")),
+}
 CODEX_SANDBOX_TABLE = "sandbox_workspace_write"
 CODEX_SANDBOX_HEADER = re.compile(rf"^\[{CODEX_SANDBOX_TABLE}\][ \t]*(#.*)?$", re.MULTILINE)
 INLINE_WRITABLE_ROOTS = re.compile(
@@ -121,6 +134,8 @@ class Tool:
 
     def home(self, target: Path) -> Path:
         """The home dir implied by target, so --target sandboxes everything (tests, dry runs)."""
+        if len(target.parents) <= self.home_depth:
+            raise ValueError(f"--target {target}: target and derived home must be below the filesystem root")
         return target.parents[self.home_depth - 1]
 
     def skills_dir(self, target: Path) -> Path:
@@ -144,8 +159,46 @@ def load_profile(name: str) -> dict[str, str]:
 
 
 def _load_profile_file(name: str) -> dict:
-    with open(PROFILES_DIR / f"{name}.toml", "rb") as fh:
-        return tomllib.load(fh)
+    path = PROFILES_DIR / f"{name}.toml"
+    profile = read_toml(path)
+    validate_settings(profile, path, profile=True)
+    return profile
+
+
+def read_toml(path: Path) -> dict:
+    try:
+        return tomllib.loads(path.read_text(encoding="utf-8"))
+    except tomllib.TOMLDecodeError as exc:
+        raise ValueError(f"{path} is not valid TOML ({exc})") from None
+    except UnicodeError:
+        raise ValueError(f"{path}: invalid UTF-8") from None
+
+
+def require_table(value: object, field: str) -> dict:
+    if not isinstance(value, dict):
+        raise ValueError(f"{field} must be a table/object")
+    return value
+
+
+def validate_settings(data: dict, path: Path, *, profile: bool = False) -> None:
+    for key in ("max_parallel", "heavy_log_keep"):
+        value = data.get(key, 1)
+        if type(value) is not int or value < 1:
+            raise ValueError(f"{path}: {key} must be an integer >= 1")
+    disk = data.get("min_free_disk_gb", 0)
+    if type(disk) not in (int, float) or disk < 0 or disk > sys.float_info.max or not math.isfinite(disk):
+        raise ValueError(f"{path}: min_free_disk_gb must be finite and >= 0")
+    models = require_table(data.get("models", {}), f"{path}: models")
+    if profile:
+        for role in ("lead", "executor", "specialist", "escalation"):
+            if role not in models:
+                raise ValueError(f"{path}: missing models.{role}")
+    for tool, mapping in ({"profile": models} if profile else models).items():
+        field = f"{path}: models.{tool}"
+        for role, model in require_table(mapping, field).items():
+            if not re.fullmatch(r"[\w-]+", role) or not isinstance(model, str) or (
+                    model and not re.fullmatch(r"[\w./:@+-]+", model)):
+                raise ValueError(f"{field}.{role} must be a model ID or empty to inherit")
 
 
 @dataclass(frozen=True)
@@ -168,6 +221,7 @@ def resolve_settings(tool_name: str, profile: dict, user: dict,
                          {"models": {"claude-code": {"lead": "b"}}}, None)
         # -> Settings(models={"lead": "b", ...}, max_parallel=1, lead_chosen=True)
     """
+    validate_settings(user, Path(SETTINGS_FILE))
     user_models = user.get("models", {}).get(tool_name, {})
     models = {**profile.get("models", {}), **user_models}
     specialist = models.get("specialist", "")
@@ -178,11 +232,25 @@ def resolve_settings(tool_name: str, profile: dict, user: dict,
     return Settings(models, int(max_parallel), bool(user_models.get(MAIN_SESSION_ROLE)))
 
 
-def split_frontmatter(text: str) -> tuple[dict[str, str], str]:
-    """Split a '---'-delimited frontmatter block (simple `key: value` lines) from the body."""
-    _, front, body = text.split("---", 2)
-    meta = dict(line.split(":", 1) for line in front.strip().splitlines())
-    return {k.strip(): v.strip() for k, v in meta.items()}, body.strip()
+def split_frontmatter(text: str, source: object = "<role>") -> tuple[dict[str, str], str]:
+    """Parse this repository's flat, single-line role metadata."""
+    lines = text.splitlines()
+    if not lines or lines[0] != "---" or "---" not in lines[1:]:
+        raise ValueError(f"{source}: missing or unclosed frontmatter")
+    end = lines.index("---", 1)
+    meta = {}
+    for number, line in enumerate(lines[1:end], 2):
+        key, sep, value = line.partition(":")
+        if not sep or not re.fullmatch(r"[\w-]+", key) or key in meta or not value.strip():
+            raise ValueError(f"{source}: invalid frontmatter at line {number}")
+        meta[key] = value.strip()
+    body = "\n".join(lines[end + 1:]).strip()
+    for key in ("name", "description"):
+        if key not in meta:
+            raise ValueError(f"{source}: missing frontmatter {key}")
+    if not body:
+        raise ValueError(f"{source}: empty instructions")
+    return meta, body
 
 
 def absolutize_links(text: str, root: Path) -> str:
@@ -207,8 +275,29 @@ def anchor_inlined_links(text: str, base: Path) -> str:
     return INLINED_RELATIVE_LINK.sub(anchor, text)
 
 
+def queue_note(tool: Tool, hook: bool) -> str:
+    if hook and tool.name == "claude-code":
+        return "Run normally once. The PreToolUse hook wraps Bash and PowerShell. Never wrap again."
+    if hook and tool.name == "opencode":
+        return "Run normally once when the queue plugin is active."
+    return ('Queue once with `python3 "$HOME/.agent-workflows/bin/heavy.py" run --shell bash -- "<command>"` '
+            '(`python` on Windows, `--shell powershell` for PowerShell 7 pwsh, exit 127 if unavailable).')
+
+
+def client_notes(tool: Tool, hook: bool) -> str:
+    if tool.name == "claude-code":
+        session = " SessionStart lists leftover worktrees." if hook else ""
+        return ("Delegate by role with `subagent_type`, send rework via `SendMessage` to the same id."
+                + session + " For usage reports use `~/.agent-workflows/bin/session_cost.py`.")
+    if tool.name == "codex":
+        return ("When authorized, use `spawn_agent` with `agent_type` and `followup_task` for rework. "
+                "Respect sandbox roots. Check hook trust with `/hooks`. Pipe sensitive output through "
+                "`~/.agent-workflows/bin/redact.py text` before display.")
+    return ""
+
+
 def render_instructions(tool: Tool, rules: str, target: Path,
-                        max_parallel: int = DEFAULT_MAX_PARALLEL) -> str:
+                        max_parallel: int = DEFAULT_MAX_PARALLEL, *, hook: bool = True) -> str:
     """Render core/rules.md as the harness's global instructions file.
 
     Example:
@@ -232,6 +321,8 @@ def render_instructions(tool: Tool, rules: str, target: Path,
     else:
         memory_index = f"@{memory_dir}/{MEMORY_INDEX_FILE}"
     rendered = (rules.replace(ALWAYS_LOADED_MARKER, loaded)
+                     .replace("{{QUEUE}}", queue_note(tool, hook))
+                     .replace("{{CLIENT}}", client_notes(tool, hook))
                      .replace(MEMORY_INDEX_MARKER, memory_index)
                      .replace(MEMORY_DIR_MARKER, memory_dir)
                      .replace(MAX_PARALLEL_MARKER, str(max_parallel)))
@@ -239,7 +330,7 @@ def render_instructions(tool: Tool, rules: str, target: Path,
 
 
 def render_agent(tool: Tool, role_text: str, model: str, protocol_text: str,
-                 target: Path) -> str:
+                 target: Path, *, hook: bool = True) -> str:
     """Render a role file as a subagent definition for the given harness.
 
     The protocol is inlined so each agent is self-contained: a subagent starts
@@ -254,7 +345,7 @@ def render_agent(tool: Tool, role_text: str, model: str, protocol_text: str,
         f"{body}\n\n"
         f"Coding, testing, performance and other guidelines live in `{target.as_posix()}/guidelines/` "
         "— read the ones the brief or the task touches (performance.md always).\n\n"
-        f"{protocol_text.strip()}\n",
+        f"{queue_note(tool, hook)}\n\n{protocol_text.strip()}\n",
         target,
     )
     if tool.agent_format == "codex":
@@ -274,8 +365,8 @@ def render_agent(tool: Tool, role_text: str, model: str, protocol_text: str,
     return f"---\n{front}\nmodel: {model or 'inherit'}\n---\n\n{instructions}"
 
 
-def hook_command(heavy_path: Path) -> str:
-    return f'"{Path(sys.executable).as_posix()}" "{heavy_path.as_posix()}" hook'
+def hook_command(script_path: Path, action: str = "hook") -> str:
+    return f'"{Path(sys.executable).as_posix()}" "{script_path.as_posix()}"' + (f" {action}" if action else "")
 
 
 def session_hook_command(worktrees_path: Path) -> str:
@@ -285,7 +376,8 @@ def session_hook_command(worktrees_path: Path) -> str:
 def render_opencode_plugin(template: str, heavy_path: Path) -> str:
     """Fill the opencode queue plugin with this machine's python and heavy.py paths."""
     return (template.replace("__PYTHON__", json.dumps(Path(sys.executable).as_posix()))
-                    .replace("__HEAVY__", json.dumps(heavy_path.as_posix())))
+                    .replace("__HEAVY__", json.dumps(heavy_path.as_posix()))
+                    .replace("__WATCHDOG__", json.dumps(heavy_path.with_name("watchdog.py").as_posix())))
 
 
 def model_notes(lead_model: str) -> str | None:
@@ -300,24 +392,13 @@ def model_notes(lead_model: str) -> str | None:
     return path.read_text(encoding="utf-8").strip() if path.is_file() else None
 
 
-def merge_opencode_config(config: dict, permission: str | None, lead_model: str | None,
+def merge_opencode_config(config: dict, lead_model: str | None,
                           mcp: dict | None = None) -> dict:
-    """Return opencode.json with the profile's permission, MCP servers and chosen Lead model.
-
-    Other keys and MCP servers with other names are preserved; the input is not mutated.
-    `permission: "allow"` is opencode's persistent auto mode.
-
-    Example:
-        merge_opencode_config({}, "allow", "opencode-go/deepseek-v4.1-flash",
-                              {"code-review-graph": {"type": "local", "command": ["crg"]}})
-        # -> {"$schema": ..., "permission": "allow", "mcp": {...}, "model": "opencode-go/..."}
-    """
+    """Merge missing MCP servers and the chosen Lead model into user configuration."""
     merged = json.loads(json.dumps(config))
     merged.setdefault("$schema", OPENCODE_SCHEMA)
-    if permission:
-        merged["permission"] = permission
     if mcp:
-        merged["mcp"] = {**merged.get("mcp", {}), **json.loads(json.dumps(mcp))}
+        merged["mcp"] = {**json.loads(json.dumps(mcp)), **merged.get("mcp", {})}
     if lead_model:
         merged["model"] = lead_model
     return merged
@@ -350,15 +431,32 @@ def merge_settings(settings: dict, hook_cmd: str, session_cmd: str,
 
 
 def _upsert_command_hook(settings: dict, event: str, hook_id: str, command: str,
-                         matcher: str | None) -> None:
+                         matcher: str | None, *, timeout: int | None = None) -> None:
     """Refresh our hook entry for `event` in place, or append it."""
     entries = settings.setdefault("hooks", {}).setdefault(event, [])
-    for entry in entries:
-        for hook in entry.get("hooks", []):
-            if hook_id in hook.get("command", ""):
+    # A user script can have the same basename. Only refresh this installed path.
+    managed = command.split('" "', 1)[-1]
+    if not managed.endswith(hook_id):
+        raise ValueError(f"{event}: unexpected managed hook command")
+    found = False
+    for entry in entries[:]:
+        for hook in entry["hooks"][:]:
+            if hook["type"] != "command" or hook["command"].split('" "', 1)[-1] != managed:
+                continue
+            if not found and entry.get("matcher") == matcher:
                 hook["command"] = command
-                return
+                if timeout is not None:
+                    hook["timeout"] = timeout
+                found = True
+            else:
+                entry["hooks"].remove(hook)
+                if not entry["hooks"]:
+                    entries.remove(entry)
+    if found:
+        return
     entry = {"hooks": [{"type": "command", "command": command}]}
+    if timeout is not None:
+        entry["hooks"][0]["timeout"] = timeout
     if matcher:
         entry = {"matcher": matcher, **entry}
     entries.append(entry)
@@ -415,6 +513,65 @@ def _append_to_inline_roots(text: str, root: str, roots: object) -> str | None:
     return updated if ok else None
 
 
+def read_json(path: Path) -> dict:
+    if not path.exists():
+        return {}
+
+    def unique(pairs):
+        result = {}
+        for key, value in pairs:
+            if key in result:
+                raise ValueError(f"{path}: duplicate JSON field {key}")
+            result[key] = value
+        return result
+
+    def invalid_number(_):
+        raise ValueError(f"{path}: non-finite JSON number")
+
+    try:
+        value = json.loads(path.read_text(encoding="utf-8-sig"), object_pairs_hook=unique,
+                           parse_constant=invalid_number)
+    except (UnicodeError, json.JSONDecodeError) as exc:
+        raise ValueError(f"{path} is not valid JSON ({exc})") from None
+    return require_table(value, str(path))
+
+
+def validate_hooks(settings: dict, path: Path) -> None:
+    for event, groups in require_table(settings.get("hooks", {}), f"{path}: hooks").items():
+        field = f"{path}: hooks.{event}"
+        if not isinstance(groups, list):
+            raise ValueError(f"{field} must be a list")
+        for index, group in enumerate(groups):
+            label = f"{field}[{index}]"
+            handlers = require_table(group, label).get("hooks")
+            if not isinstance(group.get("matcher", ""), str) or not isinstance(handlers, list):
+                raise ValueError(f"{label}: expected string matcher and hooks list")
+            for handler in handlers:
+                kind = require_table(handler, label).get("type")
+                if not isinstance(kind, str) or not kind or (kind == "command" and (
+                        not isinstance(handler.get("command"), str) or not handler["command"].strip())):
+                    raise ValueError(f"{label}: invalid hook type or command")
+
+
+def require_boolean(config: dict, key: str, path: Path) -> None:
+    if key in config and type(config[key]) is not bool:
+        raise ValueError(f"{path}: {key} must be boolean")
+
+
+def atomic_config(path: Path, content: str | bytes) -> None:
+    """Finish writing before replacing a live config. Never retain a second copy."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as handle:
+        temp = Path(handle.name)
+    try:
+        temp.write_bytes(content if isinstance(content, bytes) else content.encode("utf-8"))
+        if path.exists() and not path.is_symlink():
+            shutil.copymode(path, temp)
+        os.replace(temp, path)
+    finally:
+        temp.unlink(missing_ok=True)
+
+
 class Deployer:
     def __init__(self, tool: Tool, target: Path, *, profile: str, link: bool,
                  dry_run: bool, hook: bool,
@@ -429,6 +586,10 @@ class Deployer:
         self.shared = tool.home(target) / SHARED_DIRNAME
         self.memory = tool.home(target) / MEMORY_DIRNAME
         self.steps = 0
+        self.has_lead_model = False
+        self.config_updates: dict[Path, str] = {}
+        self.agents: dict[Path, str] = {}
+        self.overrides: dict[str, str] = {}
 
     def log(self, msg: str) -> None:
         print(("[dry-run] " if self.dry else "") + msg)
@@ -486,62 +647,80 @@ class Deployer:
         self._clear_destination(self.target / "README.md")
         self._place(REPO_ROOT / "README.md", self.target / "README.md")
 
-    def deploy_instructions(self, max_parallel: int, lead_model: str = "") -> None:
+    def prepare_instructions(self, settings: Settings) -> str:
         rules = RULES_FILE.read_text(encoding="utf-8")
-        text = render_instructions(self.tool, rules, self.target, max_parallel)
-        notes = model_notes(lead_model) if self.tool.name == "opencode" else None
-        if notes:
-            self.log(f"notes   {lead_model} model notes appended")
-            text = f"{text.rstrip()}\n\n{notes}\n"
-        self._write(self.target / self.tool.instructions_file, text)
+        text = render_instructions(self.tool, rules, self.target, settings.max_parallel, hook=self.hook)
+        if re.search(r"\{\{[A-Z_]+\}\}", text) or queue_note(self.tool, self.hook) not in text:
+            raise ValueError(f"{RULES_FILE}: incomplete rendered instructions")
+        notes = model_notes(settings.models.get(MAIN_SESSION_ROLE, "")) if self.tool.name == "opencode" else None
+        return f"{text.rstrip()}\n\n{notes}\n" if notes else text
 
-    def deploy_opencode_config(self, permission: str | None, lead_model: str | None,
-                               mcp: dict | None = None) -> None:
-        """Merge permission (auto mode), MCP servers and the chosen Lead model into opencode.json."""
+    def prepare_opencode_config(self, lead_model: str | None, mcp: dict | None = None) -> None:
+        """Validate settings before deployment and preserve local permission policy."""
         path = self.target / OPENCODE_CONFIG_FILE
-        config = {}
-        if path.exists():
-            try:
-                config = json.loads(path.read_text(encoding="utf-8"))
-            except json.JSONDecodeError as exc:
-                self.log(f"! {path} is not valid JSON ({exc}); permission and model NOT changed")
-                return
-        merged = merge_opencode_config(config, permission, lead_model, mcp)
-        if merged == config:
-            self.log(f"ok      {path} (permission, MCP servers and model already present)")
-            return
-        if not self.dry:
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(json.dumps(merged, indent=2) + "\n", encoding="utf-8")
-        self.log(f"config  {path} (permission {merged.get('permission')}; "
-                 f"mcp {', '.join(sorted(mcp or {})) or '-'}; "
-                 f"model {merged.get('model', '(app choice)')})")
+        config = read_json(path)
+        require_table(config.get("mcp", {}), f"{path}: mcp")
+        merged = merge_opencode_config(config, lead_model, mcp)
+        if merged != config:
+            self.config_updates[path] = json.dumps(merged, indent=2, allow_nan=False) + "\n"
 
-    def deploy_agents(self, models: dict[str, str]) -> None:
+    def prepare_agents(self, models: dict[str, str]) -> None:
         protocol = AGENT_PROTOCOL.read_text(encoding="utf-8")
-        for role_path in sorted((CORE / "roles").glob("*.md")):
-            role = role_path.stem
+        roles = CORE / "roles"
+        for required in ("lead", "executor", "escalation", *SPECIALIST_ROLES):
+            if not (roles / f"{required}.md").is_file():
+                raise ValueError(f"{roles / required}.md: required role missing")
+        for path in sorted(roles.glob("*.md")):
+            role = path.stem
+            source = path.read_text(encoding="utf-8")
+            meta, _ = split_frontmatter(source, path)
+            if meta["name"] != role or not re.fullmatch(r"[a-z][a-z0-9-]*", role):
+                raise ValueError(f"{path}: frontmatter name must match role")
+            if set(meta) != {"name", "description"} or ": " in meta["description"]:
+                raise ValueError(f"{path}: expected plain name and description frontmatter")
             if role == MAIN_SESSION_ROLE:
                 continue
-            content = render_agent(self.tool, role_path.read_text(encoding="utf-8"),
-                                   models.get(role, ""), protocol, self.target)
-            self._write(self.target / "agents" / f"{role}{self.tool.agent_ext}", content)
-        for name in RETIRED_AGENTS:
-            old = self.target / "agents" / f"{name}{self.tool.agent_ext}"
-            if old.exists():
-                self.log(f"retire  agent {name} (replaced by executor/specialists/escalation)")
-                self._clear_destination(old)
+            dest = self.target / "agents" / f"{role}{self.tool.agent_ext}"
+            try:
+                content = render_agent(self.tool, source, models.get(role, ""), protocol,
+                                       self.target, hook=self.hook)
+                if self.tool.name == "codex":
+                    tomllib.loads(content)
+                elif self.tool.name == "claude-code":
+                    split_frontmatter(content, dest)
+            except ValueError as exc:
+                raise ValueError(f"{path}: {exc}") from None
+            if queue_note(self.tool, self.hook) not in content:
+                raise ValueError(f"{AGENT_PROTOCOL}: missing queue instruction for {role}")
+            if dest.is_symlink():
+                raise ValueError(f"{dest}: redirected agent definition")
+            if dest.exists() and self.tool.name != "opencode":
+                existing = dest.read_text(encoding="utf-8")
+                if "# Agent Protocol" not in existing or "guidelines/" not in existing:
+                    raise ValueError(f"{dest}: unmanaged role collision, reconcile before deployment")
+                if self.tool.name == "codex":
+                    old = read_toml(dest)
+                    extra = old.keys() - {"name", "description", "model", "developer_instructions"}
+                else:
+                    old, _ = split_frontmatter(existing, dest)
+                    extra = old.keys() - {"name", "description", "model"}
+                previous = old.get("model", "")
+                expected = models.get(role, "")
+                if self.tool.name == "claude-code" and previous == "inherit":
+                    previous = ""
+                if (previous != expected and self.profile == self.tool.default_profile
+                        and role not in self.overrides and not (
+                            role in SPECIALIST_ROLES and "specialist" in self.overrides)):
+                    raise ValueError(f"{dest}: custom model, reconcile models.{self.tool.name}.{role} first")
+                if extra or old.get("name") != role:
+                    raise ValueError(f"{dest}: custom role fields, reconcile before deployment")
+            self.agents[dest] = content
 
     def load_user_settings(self) -> dict:
-        """Read ~/.agent-memory/settings.toml; {} if missing or invalid (never fatal)."""
         path = self.memory / SETTINGS_FILE
-        if not path.is_file():
-            return {}
-        try:
-            return tomllib.loads(path.read_text(encoding="utf-8"))
-        except tomllib.TOMLDecodeError as exc:
-            self.log(f"! {path} is not valid TOML ({exc}); using profile defaults")
-            return {}
+        data = read_toml(path) if path.exists() else {}
+        validate_settings(data, path)
+        return data
 
     def deploy_skills(self) -> None:
         """Merge skills child-by-child so sibling (user-installed) skills survive."""
@@ -552,45 +731,76 @@ class Deployer:
                 dest = skills_dir / child.name
                 self._clear_destination(dest)
                 self._place(child, dest)
-        for name in RETIRED_SKILLS:
-            if (skills_dir / name).exists():
-                self.log(f"retire  {name} (folded into protocols/task-types.md)")
-                self._clear_destination(skills_dir / name)
 
     def deploy_bin(self) -> None:
-        for name in BIN_SCRIPTS:
-            dest = self.shared / "bin" / name
-            self._clear_destination(dest)
-            self._place(CORE / "bin" / name, dest)
-        # Harness-specific helpers (e.g. Claude Code's session log reader) live in the adapter.
-        # Deploying them only for the matching tool keeps the shared bin harness-neutral.
+        # Operational scripts may be invoked during redeployment. Replace each file
+        # atomically and keep a real installed path so the watcher and hooks share state.
         adapter_bin = ADAPTERS / self.tool.name / "bin"
-        for src in sorted(adapter_bin.glob("*.py")) if adapter_bin.is_dir() else []:
+        scripts = [*(CORE / "bin" / name for name in BIN_SCRIPTS), *sorted(adapter_bin.glob("*.py"))]
+        for src in scripts:
             dest = self.shared / "bin" / src.name
-            self._clear_destination(dest)
-            self._place(src, dest)
+            content = src.read_bytes()
+            if not dest.is_symlink() and dest.is_file() and dest.read_bytes() == content:
+                continue
+            if not self.dry:
+                atomic_config(dest, content)
+            self.log(f"install {dest}")
 
     def deploy_plugin(self) -> None:
         content = render_opencode_plugin(OPENCODE_PLUGIN.read_text(encoding="utf-8"),
                                          self.shared / "bin" / "heavy.py")
-        self._write(self.target / "plugins" / OPENCODE_PLUGIN.name, content)
-
-    def deploy_hook(self, lead_model: str | None) -> None:
-        settings_path = self.target / "settings.json"
-        settings = {}
-        if settings_path.exists():
-            try:
-                settings = json.loads(settings_path.read_text(encoding="utf-8"))
-            except json.JSONDecodeError as exc:
-                self.log(f"! {settings_path} is not valid JSON ({exc}); queue hook NOT installed; attribution NOT changed")
-                return
-        merged = merge_settings(settings, hook_command(self.shared / "bin" / "heavy.py"),
-                                session_hook_command(self.shared / "bin" / "worktrees.py"),
-                                lead_model, install_hooks=self.hook)
-        if merged == settings:
-            self.log(f"ok      {settings_path} (requested hooks, attribution and model already present)")
+        path = self.target / "plugins" / OPENCODE_PLUGIN.name
+        if not path.is_symlink() and path.is_file() and path.read_bytes() == content.encode("utf-8"):
             return
-        self._write_settings(settings_path, merged)
+        if not self.dry:
+            atomic_config(path, content)
+        self.log(f"install {path}")
+
+    def prepare_hooks(self, lead_model: str | None) -> None:
+        claude = self.tool.name == "claude-code"
+        path = self.target / ("settings.json" if claude else "hooks.json")
+        settings = read_json(path)
+        validate_hooks(settings, path)
+        merged = json.loads(json.dumps(settings))
+        scripts = self.shared / "bin"
+        if claude:
+            require_boolean(settings, "disableAllHooks", path)
+            if self.hook and settings.get("disableAllHooks"):
+                raise ValueError(f"{path}: disableAllHooks prevents required hooks, use --no-hook to opt out")
+            permissions = require_table(settings.get("permissions", {}), f"{path}: permissions")
+            for key in ("allow", "deny", "ask"):
+                rules = permissions.get(key, [])
+                if not isinstance(rules, list) or not all(isinstance(item, str) for item in rules):
+                    raise ValueError(f"{path}: permissions.{key} must be a list of strings")
+            for key in ("model", "effortLevel"):
+                if not isinstance(settings.get(key, ""), str):
+                    raise ValueError(f"{path}: {key} must be a string")
+            sandbox = require_table(settings.get("sandbox", {}), f"{path}: sandbox")
+            require_boolean(sandbox, "enabled", path)
+            merged = merge_settings(settings, hook_command(scripts / "heavy.py"),
+                                    session_hook_command(scripts / "worktrees.py"),
+                                    lead_model if self.hook else None, install_hooks=self.hook)
+        if self.hook:
+            matcher = "Bash|PowerShell|Read|Edit|Write|MultiEdit|Grep|Glob" if claude else "^(Bash|apply_patch)$"
+            _upsert_command_hook(merged, "PreToolUse", 'guard.py" hook',
+                                 hook_command(scripts / "guard.py"), matcher)
+            action = "hook" if claude else "codex-hook"
+            output_filter = hook_command(scripts / "redact.py", action)
+            _upsert_command_hook(merged, "PostToolUse", f'redact.py" {action}', output_filter,
+                                 None if claude else "^(Bash|mcp__.*)$")
+            observer = WATCHDOG_ADAPTER[self.tool.name]
+            for event, matcher in WATCHDOG_EVENTS[self.tool.name].items():
+                _upsert_command_hook(merged, event, f'{observer}"', hook_command(scripts / observer, ""),
+                                     matcher, timeout=1 if event in {"SessionEnd", "Interrupt"} else 2)
+            validate_hooks(merged, path)
+            for event, groups in merged["hooks"].items():
+                for group in groups:
+                    for handler in group["hooks"]:
+                        if handler.get("command", "").startswith(f'"{Path(sys.executable).as_posix()}" "{scripts.as_posix()}/'):
+                            if handler.get("async") or handler.get("if") or handler.get("once"):
+                                raise ValueError(f"{path}: {event} requires unconditional synchronous hooks")
+        if merged != settings:
+            self.config_updates[path] = json.dumps(merged, indent=2, allow_nan=False) + "\n"
 
     def deploy_memory(self) -> None:
         """Seed each missing file from core/memory-seed/; existing files are never touched.
@@ -613,73 +823,153 @@ class Deployer:
             self.log(f"hint    make {self.memory} a private git repo to sync memory across "
                      "machines (git init, add a private remote); deploy never runs git")
 
-    def deploy_sandbox_root(self) -> None:
-        """Let Codex's workspace-write sandbox write the queue's lock files and the memory dir."""
-        config_path = self.target / "config.toml"
-        text = config_path.read_text(encoding="utf-8") if config_path.exists() else ""
-        if not self.dry:
-            # The sandbox can't create these later: their parents aren't writable there.
-            for root in (self.shared / "heavy", self.memory):
-                root.mkdir(parents=True, exist_ok=True)
+    def prepare_codex(self) -> None:
+        path = self.target / "config.toml"
+        text = path.read_text(encoding="utf-8") if path.exists() else ""
+        config = read_toml(path) if path.exists() else {}
+        self.has_lead_model = bool(config.get("model"))
+        for key in ("model", "model_reasoning_effort", "profile"):
+            if key in config and not isinstance(config[key], str):
+                raise ValueError(f"{path}: {key} must be a string")
+        for key in ("profiles", "agents", "features", "mcp_servers"):
+            require_table(config.get(key, {}), f"{path}: {key}")
+        for name, profile in config.get("profiles", {}).items():
+            require_table(profile, f"{path}: profiles.{name}")
+            for key in ("model", "model_reasoning_effort"):
+                if not isinstance(profile.get(key, ""), str):
+                    raise ValueError(f"{path}: profiles.{name}.{key} must be a string")
+        for name, agent in config.get("agents", {}).items():
+            if name in {"max_threads", "max_depth", "job_max_runtime_seconds"}:
+                if type(agent) is not int or agent < 1:
+                    raise ValueError(f"{path}: agents.{name} must be a positive integer")
+            elif isinstance(agent, dict):
+                if not isinstance(agent.get("config_file", ""), str):
+                    raise ValueError(f"{path}: agents.{name}.config_file must be a path")
+        features = config.get("features", {})
+        require_boolean(features, "hooks", path)
+        table = require_table(config.get(CODEX_SANDBOX_TABLE, {}), f"{path}: {CODEX_SANDBOX_TABLE}")
+        require_boolean(table, "network_access", path)
+        roots = table.get("writable_roots", [])
+        if not isinstance(roots, list) or not all(isinstance(r, str) and r.strip() for r in roots):
+            raise ValueError(f"{path}: writable_roots must be a list of paths")
+        if not self.hook:
+            return
+        if not features.get("hooks", True):
+            raise ValueError(f"{path}: features.hooks disabled, use --no-hook to opt out")
+        # [hooks.state] holds the owner's /hooks trust decisions, not hook definitions. Keep it.
+        if require_table(config.get("hooks", {}), f"{path}: hooks").keys() - {"state"}:
+            raise ValueError(f"{path}: inline hooks conflict with hooks.json, reconcile before deployment")
         updated = text
         for root in (self.shared / "heavy", self.memory):
-            try:
-                step = add_codex_writable_root(updated, root.as_posix())
-            except tomllib.TOMLDecodeError as exc:
-                self.log(f"! {config_path} is not valid TOML ({exc}); sandbox roots NOT added")
-                return
+            step = add_codex_writable_root(updated, root.as_posix())
             if step is None:
-                self.log(f"! {config_path}: add {root.as_posix()!r} to "
-                         f"[{CODEX_SANDBOX_TABLE}] writable_roots yourself")
-            else:
-                updated = step
+                raise ValueError(f"{path}: add {root.as_posix()!r} to "
+                                 f"[{CODEX_SANDBOX_TABLE}] writable_roots yourself")
+            updated = step
         if updated == text:
-            self.log(f"ok      {config_path} (queue lock dir and memory dir already writable)")
-            return
-        if not self.dry:
-            config_path.parent.mkdir(parents=True, exist_ok=True)
-            config_path.write_text(updated, encoding="utf-8")
-        self.log(f"sandbox {config_path} (writable_roots updated)")
+            self.log(f"ok      {path} (queue lock dir and memory dir already writable)")
+        else:
+            self.config_updates[path] = updated
 
-    def _write_settings(self, path: Path, settings: dict) -> None:
-        if not self.dry:
-            path.write_text(json.dumps(settings, indent=2) + "\n", encoding="utf-8")
-        model = f"; model {settings['model']}" if settings.get("model") else ""
-        hooks = (f"PreToolUse {HOOK_MATCHER} -> heavy queue; SessionStart -> leftover worktrees; "
-                 if self.hook else "")
-        self.log(f"settings {path} ({hooks}attribution disabled{model})")
+    def preflight(self, settings: Settings) -> str:
+        target = self.target
+        directories = [target, target / "agents", self.tool.skills_dir(target), self.memory,
+                       self.shared / "bin", self.shared / "heavy"]
+        if self.tool.name == "opencode" and self.hook:
+            directories.append(target / "plugins")
+        for directory in directories:
+            if directory.resolve() != directory or directory.is_symlink():
+                raise ValueError(f"{directory}: redirected managed directory")
+            for parent in (directory, *directory.parents):
+                if parent.exists():
+                    if not parent.is_dir() or not os.access(parent, os.W_OK):
+                        raise ValueError(f"{parent}: required writable directory unavailable")
+                    break
+        for path in (target / "settings.json", target / "hooks.json", target / "config.toml",
+                     target / OPENCODE_CONFIG_FILE,
+                     self.memory / SETTINGS_FILE, self.memory / MEMORY_INDEX_FILE,
+                     self.memory / "README.md", target / self.tool.instructions_file):
+            if path.is_symlink() or (path.exists() and not path.is_file()):
+                raise ValueError(f"{path}: expected a regular file")
+        required = [RULES_FILE, AGENT_PROTOCOL, REPO_ROOT / "README.md",
+                    *(CORE / name for name in ALWAYS_LOADED),
+                    *(CORE / "bin" / name for name in BIN_SCRIPTS),
+                    *(MEMORY_SEED_DIR / name for name in (SETTINGS_FILE, MEMORY_INDEX_FILE, "README.md"))]
+        if self.tool.name == "claude-code":
+            required.append(ADAPTERS / self.tool.name / "skills" / "setup" / "SKILL.md")
+            required.append(ADAPTERS / self.tool.name / "bin" / "session_cost.py")
+        if self.tool.name in WATCHDOG_ADAPTER:
+            required.append(ADAPTERS / self.tool.name / "bin" / WATCHDOG_ADAPTER[self.tool.name])
+        if self.tool.name == "opencode" and self.hook:
+            required.append(OPENCODE_PLUGIN)
+        required.append(CORE / "skills" / "engineering-git-commits" / "scripts" / "validate_message.py")
+        for path in required:
+            if not path.is_file() or not path.stat().st_size:
+                raise ValueError(f"{path}: missing or empty required source")
+            if path.suffix == ".py":
+                compile(path.read_bytes(), str(path), "exec")
+        for directory in [CORE / name for name in (*OWNED_DIRS, "skills")]:
+            if not directory.is_dir():
+                raise ValueError(f"{directory}: missing required source directory")
+        for document in (RULES_FILE, *(CORE / name for name in ALWAYS_LOADED)):
+            for link in INLINED_RELATIVE_LINK.finditer(document.read_text(encoding="utf-8")):
+                resolved = (document.parent / link[1]).resolve()
+                if not resolved.is_file() and resolved != CORE / "README.md":
+                    raise ValueError(f"{document}: missing source {link[1]}")
+        for path in (CORE / "skills").iterdir():
+            if not (path / "SKILL.md").is_file():
+                raise ValueError(f"{path}: missing required SKILL.md")
+        self.prepare_agents(settings.models)
+        instructions = self.prepare_instructions(settings)
+        if self.tool.name == "codex":
+            self.prepare_codex()
+        if self.tool.name in ("claude-code", "codex"):
+            self.prepare_hooks(settings.models.get("lead") if settings.lead_chosen else None)
+        return instructions
 
     def run(self) -> None:
         user = self.load_user_settings()
+        self.overrides = user.get("models", {}).get(self.tool.name, {})
         profile = _load_profile_file(self.profile)
         settings = resolve_settings(self.tool.name, profile, user, self.max_parallel_flag)
+        instructions = self.preflight(settings)
         models = settings.models
+        if self.tool.name == "opencode":
+            self.prepare_opencode_config(models.get(MAIN_SESSION_ROLE) if settings.lead_chosen else None,
+                                         profile.get("mcp"))
         self.log(f"tool:    {self.tool.name}")
         self.log(f"target:  {self.target}")
         self.log(f"profile: {self.profile}")
         self.log(f"mode:    {'symlink' if self.link else 'copy'}")
         self.log(f"max_parallel: {settings.max_parallel}")
-        if not user.get("models", {}).get(self.tool.name):
+        if not self.overrides:
+            hint = " (run /setup to choose)" if self.tool.name == "claude-code" else ""
             self.log(f"hint    no models for {self.tool.name} in {self.memory / SETTINGS_FILE}; "
-                     "using profile defaults (run /setup to choose)")
+                     f"using profile defaults{hint}")
         self.deploy_owned()
-        self.deploy_instructions(settings.max_parallel, models.get(MAIN_SESSION_ROLE, ""))
-        self.deploy_agents(models)
-        if self.tool.name == "opencode":
-            self.deploy_opencode_config(profile.get("permission"),
-                                        models.get(MAIN_SESSION_ROLE) if settings.lead_chosen else None,
-                                        profile.get("mcp"))
+        self._write(self.target / self.tool.instructions_file, instructions)
+        for path, content in self.agents.items():
+            self._write(path, content)
         self.deploy_skills()
         self.deploy_bin()
         self.deploy_memory()
-        if self.tool.hook == "settings":
-            self.deploy_hook(models.get(MAIN_SESSION_ROLE) if settings.lead_chosen and self.hook else None)
-        elif self.hook and self.tool.hook == "plugin":
+        if not self.hook:
+            self.log("skip    --no-hook requested, existing hooks preserved")
+        elif self.tool.hook == "plugin":
             self.deploy_plugin()
-        elif self.hook and self.tool.hook == "sandbox":
-            self.deploy_sandbox_root()
+        elif self.tool.hook == "sandbox" and not self.dry:
+            (self.shared / "heavy").mkdir(parents=True, exist_ok=True)
+        for path, content in self.config_updates.items():
+            if not self.dry:
+                atomic_config(path, content)
+            self.log(f"config  {path}")
         print()
         print(f"Done ({self.steps} step(s)).")
+        if self.tool.name == "codex":
+            if self.hook:
+                print("Review new or changed hooks with /hooks. Untrusted hooks do not run.")
+            if self.has_lead_model:
+                return
         if settings.lead_chosen and ((self.tool.hook == "settings" and self.hook)
                                      or self.tool.name == "opencode"):
             return  # the Lead model was written into settings.json / opencode.json
@@ -710,19 +1000,34 @@ def main() -> int:
 
     tool = TOOLS[args.tool]
     profile = args.profile or tool.default_profile
-    target = (args.target or tool.default_target).expanduser().resolve()
+    requested = (args.target or tool.default_target).expanduser().absolute()
+    try:
+        target = requested.resolve()
+    except (OSError, RuntimeError) as exc:
+        print(f"Invalid target {requested}: {exc}")
+        return 2
+    if (requested.is_symlink() or (hasattr(requested, "is_junction") and requested.is_junction())
+            or target == Path.home() or target in REPO_ROOT.parents
+            or target.name.lower() in {SHARED_DIRNAME, MEMORY_DIRNAME, ".agents", ".git"}):
+        print(f"Refusing unsafe target {requested}.")
+        return 2
     if target == REPO_ROOT or REPO_ROOT in target.parents:
         print("Refusing to deploy into the repo itself.")
         return 1
-    if not (PROFILES_DIR / f"{profile}.toml").is_file():
+    if not re.fullmatch(r"[\w.-]+", profile) or not (PROFILES_DIR / f"{profile}.toml").is_file():
         print(f"Unknown profile '{profile}' (no profiles/{profile}.toml).")
         return 1
     if args.max_parallel is not None and args.max_parallel < 1:
         print("--max-parallel must be at least 1.")
         return 1
 
-    Deployer(tool, target, profile=profile, link=args.link, dry_run=args.dry_run,
-             hook=not args.no_hook, max_parallel=args.max_parallel).run()
+    try:
+        Deployer(tool, target, profile=profile, link=args.link, dry_run=args.dry_run,
+                 hook=not args.no_hook, max_parallel=args.max_parallel).run()
+    except (OSError, ValueError, SyntaxError) as exc:
+        detail = f"{exc.filename}:{exc.lineno}: {exc.msg}" if isinstance(exc, SyntaxError) else str(exc)
+        print(f"Incomplete, required deployment steps skipped: {detail}")
+        return 2
     return 0
 
 

@@ -4,11 +4,7 @@
 
 max_parallel = 1
 
-# Written into opencode.json. "allow" = persistent auto mode (no permission prompts);
-# the rules and model notes keep destructive actions behind a chat confirmation.
-permission = "allow"
-
-# MCP servers merged into opencode.json "mcp" (entries with other names are kept).
+# Install missing MCP servers in opencode.json. User entries take precedence.
 # code-review-graph: `uv tool install code-review-graph==2.3.9` (see docs/THIRD-PARTY-SKILLS.md).
 [mcp.code-review-graph]
 type = "local"

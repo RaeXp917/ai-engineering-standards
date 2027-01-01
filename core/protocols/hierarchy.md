@@ -97,13 +97,13 @@ The script is `python "$HOME/.agent-workflows/bin/worktrees.py"` (`python` on Wi
 4. **Test in the main checkout.** On failure the worktree stays, and the rework goes to the same agent.
 5. **Clean up once green:** `worktrees.py clean` removes every worktree whose changes are verified present in the main checkout, plus its `agent/*` branch. **Standing rule:** this needs no confirmation. Never remove anything else, or any other branch, without the user's imperative.
 6. **Rejected or abandoned work:** ask the user: discard (recommended) or keep. On discard: `worktrees.py discard <path>`.
-7. **No leftovers:** a task isn't done while one of its worktrees exists. Before reporting, run `worktrees.py list` and resolve each one. A worktree is kept only by the user's explicit choice. In Claude Code a session-start hook reports leftovers from crashed sessions.
+7. **No leftovers:** a task isn't done while one of its worktrees exists. Before reporting, run `worktrees.py list` and resolve each one. A worktree is kept only by the user's explicit choice.
 
 ## Mechanics
 
-- **Spawning:** Claude Code: `subagent_type: executor | escalation | reviewer | security | tester | e2e | ui-ux`. If the harness can't spawn, run the roles sequentially yourself: plan, build, then audit against the written acceptance.
-- **Continuity:** rework, including auditors' findings, goes to the *same* agent (Claude Code: `SendMessage` to its id). Specialists are always separate agents from the builder.
+- **Spawning:** Select the configured role and use the session’s delegation tools. If the harness can't spawn, run the roles sequentially yourself: plan, build, then audit against the written acceptance.
+- **Continuity:** rework, including auditors' findings, goes to the *same* agent. Specialists are always separate agents from the builder.
 - **One gate.** Agents verify their slice with targeted suites. The Lead runs the full gate once at the end. When suites share a test DB, two DB-backed e2e/UI suites never run at once.
-- **Heavy commands** (tests, builds, type-checks, linters) go through the machine-wide queue, which prints a structured summary and keeps the full log on disk. Paste the summary as EVIDENCE. On failure, open the referenced `file:line` or search the log; never read the whole log back. Re-run only the failing test file. In Claude Code a hook wraps the commands automatically; elsewhere: `python3 "$HOME/.agent-workflows/bin/heavy.py" run --shell bash -- "<command>"`. Exit 75 means the queue is busy: wait and retry.
+- **Heavy commands** follow the session queue instructions. Report the summary and investigate only the failing slice.
 - **Shared state** for multi-agent runs lives in `.team/` (`context.md`, `plan.md`), per [team mechanics](teams.md). The delegator is the single writer.
 - **Safety:** no agent commits, pushes, or deletes data without an explicit user instruction relayed by the Lead (the `agent/*` cleanup rule above is the only standing exception).
