@@ -864,10 +864,15 @@ class HookTests(unittest.TestCase):
         result = self._hook(self._payload('python "/x/heavy.py" run --shell bash -- \'npm test\''))
         self.assertEqual((result.returncode, result.stdout), (0, ""))
 
-    def test_background_has_no_timeout(self):
-        result = self._hook(self._payload("npm test", run_in_background=True))
-        updated = json.loads(result.stdout)["hookSpecificOutput"]["updatedInput"]
-        self.assertNotIn("timeout", updated)
+    def test_background_request_survives_wrapping_without_a_client_timeout(self):
+        """updatedInput replaces the whole input: a lost flag ran the build in the foreground."""
+        for tool in ("Bash", "PowerShell"):
+            with self.subTest(tool=tool):
+                result = self._hook(self._payload("./gradlew assembleDebug", tool, run_in_background=True,
+                                                  timeout=5000, description="Build"))
+                updated = json.loads(result.stdout)["hookSpecificOutput"]["updatedInput"]
+                self.assertIn("heavy.py", updated.pop("command"))
+                self.assertEqual(updated, {"run_in_background": True, "description": "Build"})
 
     def test_garbage_stdin_is_silent(self):
         for stdin in ("not json", "", "[]", '{"tool_name": "Bash"}', '{"tool_name":"Bash","tool_input":{"command":5}}'):

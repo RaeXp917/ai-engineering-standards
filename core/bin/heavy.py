@@ -991,7 +991,10 @@ def hook_output(payload: object) -> dict | None:
     wrapped = wrapped_or_none(payload["tool_name"], command) if isinstance(command, str) else None
     if wrapped is None:
         return None
-    updated: dict = {"command": wrapped}
+    # The client replaces the whole input, so keep `run_in_background` and every other field.
+    updated: dict = {**tool_input, "command": wrapped}
+    # A background run has no client limit. The queue's own deadline bounds it.
+    updated.pop("timeout", None)
     if not tool_input.get("run_in_background"):
         updated["timeout"] = HOOK_TIMEOUT_MS
     return {"hookSpecificOutput": {"hookEventName": "PreToolUse", "updatedInput": updated}}

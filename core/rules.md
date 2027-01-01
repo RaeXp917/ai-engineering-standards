@@ -87,7 +87,7 @@ These are the non-negotiables. The guideline files expand on them; this is the p
 
 ## Heavy commands go through the queue
 
-Queue tests, builds, type checks and lint once. {{QUEUE}} Use the summary and search the masked log by file and line. `HEAVY_RAW=1` skips summarization only. Retry exit 75 later. Exclude cheap reads, Git, watchers and servers.
+Queue tests, builds, type checks and lint once. {{QUEUE}} Use the summary and search the masked log by file and line. `HEAVY_RAW=1` skips summarization only. Retry exit 75 later. Run a build that may exceed 8 minutes in the client's background mode, and never start a second copy of one that moved there. Exclude cheap reads, Git, watchers and servers.
 Use the local watchdog status to diagnose permission, input, and suspected stalls. A queue wait and an execution deadline are separate. After repeated equivalent failures, gather new evidence before another attempt.
 
 {{CLIENT}}
