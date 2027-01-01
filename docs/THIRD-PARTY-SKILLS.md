@@ -17,6 +17,47 @@ Skills that `/setup` fetches fresh from their sources (Claude Code only) are not
 vendored. Their source repository and path are recorded in
 [`install_skills.py`](../adapters/claude-code/skills/setup/install_skills.py).
 
+## Android skills from Google
+
+Source [android/skills v1.0.28](https://github.com/android/skills/tree/8e780adf75c24cefcd8d0f239c4b9cd0a4227724),
+Google LLC, Apache-2.0. The release was published December 17, 2026 and cleared
+the 14-day cooldown on January 1, 2027. Each selected skill carries the upstream
+`LICENSE.txt` and its required references. They are discovered on demand by the
+three clients through the normal skills directories.
+
+| Source directory | Local selection and adaptation |
+| --- | --- |
+| `devtools/android-cli` | `android-cli` uses existing approved tooling and explicit device selection. Removed bootstrap and automatic updates. |
+| `security/android-permissions-security` | Added local approval and evidence rules alongside Android's permission guidance. |
+| `performance/anr-audit-and-fix` | Kept specialized ANR diagnosis, with local JVM/build and authorized runtime evidence requirements. |
+| `profilers/android-profiler` | Retained profiling and Perfetto references. Uses installed tools, explicit serials and bounded recordings. Excluded the audited downloading wrapper, whose cached binary path skipped hash revalidation. |
+| `jetpack-compose/jetpack-compose-performance` | Retained Compose performance workflow and references with the local Android and testing standards. |
+| `performance/r8-analyzer` | Uses current project tooling. Audited the three Python scripts, moved generated defaults below `.output`, and kept the generated protobuf bindings. Conversion requires an already approved protobuf runtime of at least 6.33.4. |
+| `testing/testing-setup` | Installed as `android-testing-setup`. Routes through the project's architecture, existing JVM and instrumentation dependencies, bounded preflight and acceptance-testing policy. |
+
+The references below were reviewed for individual ideas. No scripts or frameworks
+were installed from them. Check for changes against these pins and reapply local
+adaptations when evaluating a future update.
+
+| Reference and exact commit | License | Relevant mechanism |
+| --- | --- | --- |
+| [robbin/android-adb-control](https://github.com/robbin/android-adb-control/tree/82b41743fa62dcc664aa643ffcaa10b69aacc303) | MIT | Explicit serial and unauthorized/offline state handling. |
+| [rcosteira79/android-skills](https://github.com/rcosteira79/android-skills/tree/fa39ae26f224fac45b32280f66ac839ae57b4c64) | MIT | Android test scheduler/version pitfalls and Gradle performance diagnosis. |
+| [freespirits/android-control-skill](https://github.com/freespirits/android-control-skill/tree/aa4ae32a5ff56b2d9ca5ccb2e44308725f6b0707) | MIT | Bounded ADB calls and structured device diagnostics. |
+| [AOSP adb](https://android.googlesource.com/platform/packages/modules/adb/+/1cf2f017d312f73b3dc53bda85ef2610e35a80e9/) | Apache-2.0 | Reviewed server auto-recovery in the native client and shell-v2 framing. Implemented only fixed read-only diagnostic queries to the existing loopback ADB server. |
+
+## Execution safety references
+
+These designs informed the local Python implementation and existing OpenCode V2
+adapter. No third-party execution code, installers, services, permission changes,
+remote integrations or orchestration packages were copied or installed.
+
+| Source and exact reviewed commit | License | Local adaptation |
+| --- | --- | --- |
+| [hellolib/agent-notify](https://github.com/hellolib/agent-notify/tree/573a7afceff22c75c4a78d807ed7073cbe8e5ee9) | MIT | Distinguish genuine permission and input prompts from idle notices. Use a fixed, local Windows WinRT payload. |
+| [CHOCH2R/claude-agent-notify](https://github.com/CHOCH2R/claude-agent-notify/tree/a6b5bcc94a91eff57664a30ef99f25f8535ea586) | MIT | Independently supervise observed active sessions and remind on unresolved requests. Use one host-wide lock and bounded state. |
+| [MoHelmyNY/opencode-agent-harness](https://github.com/MoHelmyNY/opencode-agent-harness/tree/7b35fc6204b9fe5047e0c5f08bed2c5a411f9062) | MIT | Reproduced inherited PowerShell output-pipe behavior. Added guarded launch handling, bounded drain, and evidence-based stall alerts without session aborts or provider-specific metrics. |
+
 ## Matt Pocock skills
 
 Three engineering skills selected from https://github.com/mattpocock/skills. The rest
@@ -252,6 +293,26 @@ A read-only token-use reporter for local Claude Code session logs.
   the local Claude logs (2026-11-07).
 - **Update check:** compare the adapter file against upstream `main`; re-apply the
   header note and the tests.
+
+## Selective agentic-coding-kit integration (2026-12-21)
+
+- **Source and author** [GeorgeGento / agentic-coding-kit](https://github.com/GeorgeGento/agentic-coding-kit),
+  previous review `5cb1abfd3e4349c98161e016ea0dd665e1ebe47a`.
+- **Deploy** `d3dd7b3eaaaf9f5855c202fb1d68203983c61d6f` inspired local changes to
+  `deploy.py`, rules and hierarchy. Validate both target clients before replacement,
+  retain Git recovery, user settings, existing profiles and the local rendering model.
+- **Safety** `2e4dd5fb9e60cf1cea51e27a41608ffde41dcb86`. Selected command parsing and
+  checks from `core/bin/guard.py` adapted for Android signing, mixed properties,
+  bounded scratch cleanup and non-granting decisions. Local `redact.py` replaces
+  upstream's after-the-fact masking with a shared streaming implementation, short
+  value and cookie handling, staged inspection and distinct hook outputs. Extend
+  existing security, Git, testing and dependency guidance instead of adding a DB skill.
+- **Installation and license** Both clients use `~/.agent-workflows/bin/`. MIT,
+  Copyright (c) 2026 GeorgeGento, retained in [UPSTREAM-LICENSE](../core/bin/UPSTREAM-LICENSE)
+  alongside the adapted code and deployed scripts. No upstream installer or settings.
+- **Updates** Compare upstream `main` to the safety commit above for deploy, core
+  scripts, protocols and tests. Recheck both hook contracts, local safety tests
+  and dry runs before selecting changes.
 
 ## Paraphrased guidance (not vendored)
 

@@ -16,11 +16,27 @@ One source in `core/` is rendered for each tool by `deploy.py`. Works on Windows
 
 ## Upstream
 
-Forked from https://github.com/GeorgeGento/agentic-coding-kit. Last upstream commit
-we forked or synced from (update this whenever upstream changes are merged):
+Forked from https://github.com/GeorgeGento/agentic-coding-kit. Selective review through
+2027-01-01, with GitHub `main` verified directly. The reviewed checkpoint includes commits
+that were evaluated and skipped.
 
-- **Commit:** `5cb1abfd3e4349c98161e016ea0dd665e1ebe47a` (2026-12-08)
-- **Message:** `feat(core): rust layout by kind, workspace deps, typed errors, efficient defaults`
+- **Reviewed HEAD:** `ccfdfd692d4f8ab6f1c00cff0747abed4234469c`
+- **Message:** `feat(core): guard refuses to automate Microsoft Edge on Windows`
+- **Last adapted commit:** `2e4dd5fb9e60cf1cea51e27a41608ffde41dcb86` (2026-12-19)
+- **Previous checkpoint:** `5cb1abfd3e4349c98161e016ea0dd665e1ebe47a`
+  (`feat(core): rust layout by kind, workspace deps, typed errors, efficient defaults`).
+
+| Commit | Decision | Scope |
+| --- | --- | --- |
+| `e2e1f588838944291884f61059130d6db0059053` | SKIP | No first-party publishing workflow requiring a cooldown exception. Keep the 14-day rule. |
+| `d3dd7b3eaaaf9f5855c202fb1d68203983c61d6f` | ADAPT | Validate before writes, surface incomplete deployments, render CLI operations separately. Keep Git recovery, the existing deployed-link tests and local profiles. No backup machinery, unsupported compaction settings, Cargo or documentation gates. |
+| `2e4dd5fb9e60cf1cea51e27a41608ffde41dcb86` | ADAPT | Adapt shell guards for Android and both clients. Mask streams before persistence, including raw mode. Add staged inspection to the current Git workflow. Extend existing test, dependency and database rules. No database skill, blanket exceptions or sandbox changes. |
+| `ccfdfd692d4f8ab6f1c00cff0747abed4234469c` | SKIP | Windows Edge automation is outside the execution safety and Android scope. |
+
+The existing architecture, reference checks, risk-based reviews, persistent memory,
+graph tools and Android HTTP policy remain authoritative. No wholesale imports,
+new orchestration, unrelated platform work or new publishing requirements.
+See [provenance](docs/THIRD-PARTY-SKILLS.md) for the adapted components.
 
 Selectively adapted from `2ada55b`, `1fe02d2` and `6bfcddb` (2026-12-09): corrections become
 existing checks, live/leftover/ghost classification, safe file moves (with Kotlin/Android
@@ -48,7 +64,7 @@ Reviewed earlier and deliberately not imported (2026-11-24):
 - Upstream's MIT `LICENSE` file: this repository's own licensing stands.
 
 To see what changed upstream since then:
-`git fetch https://github.com/GeorgeGento/agentic-coding-kit main && git log --oneline 5cb1abf..FETCH_HEAD`
+`git fetch https://github.com/GeorgeGento/agentic-coding-kit main && git log --oneline ccfdfd6..FETCH_HEAD`
 
 ## Layout
 
@@ -61,7 +77,7 @@ To see what changed upstream since then:
 | `core/protocols/` | `hierarchy.md` (roles, briefs, the two-stage audit, worktree lifecycle; read by the Lead) · `agent-protocol.md` (the short part inlined into every agent) · `task-types.md` (feature, analyze, review, security, implement, test, refactor) · `teams.md` (multi-agent mechanics: `.team/` state, adversarial verify, dedup, stop conditions) |
 | `core/skills/` | Harness-neutral skills (`engineering-git-commits`; vendored: `ionic-capacitor`, `diagnosing-bugs`, `codebase-design`, `two-axis-code-review`, `graph-*` from code-review-graph) |
 | `docs/THIRD-PARTY-SKILLS.md` | Provenance registry for every vendored external skill |
-| `core/bin/` | `heavy.py` (heavy-command queue) + `heavy_parsers.py` (output summaries) · `worktrees.py` (agent worktree list/apply/clean). Python stdlib only |
+| `core/bin/` | Heavy queue and Windows Job ownership, passive lifecycle watchdog and native Windows toasts, Android preflight, worktrees, text integrity, guard and streaming redaction. Python stdlib only |
 | `adapters/claude-code/` | Claude-only extras: the `/setup` skill and `bin/session_cost.py` (local token use per session and agent; no telemetry) |
 | `adapters/opencode/` | opencode plugin that routes heavy commands to the queue · `models/<model-id>.md` notes appended to `AGENTS.md` for that Lead model (e.g. DeepSeek V4.1 Flash) |
 | `profiles/*.toml` | Role → model defaults and `max_parallel`: `claude`, `openai` (Codex), `opencode`, `local` |
@@ -99,7 +115,7 @@ What each tool gets:
 | | Claude Code | Codex | opencode |
 | --- | --- | --- | --- |
 | Instructions | `CLAUDE.md` with `@imports` | `AGENTS.md`, always-loaded files inlined | `AGENTS.md`, inlined, plus `adapters/opencode/models/<model-id>.md` notes for the chosen Lead model |
-| Permissions / model | `settings.json` (`model` if chosen) | `config.toml` (user-owned) | `opencode.json`: profile `permission` (`"allow"` = persistent auto mode) and the chosen Lead `model`; other keys kept |
+| Permissions / model | Existing permission policy and chosen `model` | `config.toml` (user-owned) | Existing permission policy, missing profile MCP servers, chosen Lead `model` |
 | Role agents | `agents/<role>.md` (`model:`) | `agents/<role>.toml` (`model`, `developer_instructions`) | `agents/<role>.md` (`mode: subagent`, `model: provider/id`) |
 | Skills | `~/.claude/skills/` (+ `/setup`) | `~/.agents/skills/` | `~/.config/opencode/skills/` (opencode also reads `~/.claude/skills/` and `~/.agents/skills/`, so Claude and Codex skills load too) |
 | Heavy queue | PreToolUse hook merged into `settings.json` (+ a SessionStart hook reporting leftover agent worktrees) | instruction (agents call `heavy.py`); lock dir added to `[sandbox_workspace_write] writable_roots` in `config.toml` | `plugins/heavy-queue.js` (opencode 2.x plugin: `shell` `create.before` hook; bash and PowerShell shells) |
@@ -108,6 +124,102 @@ What each tool gets:
 The instructions file is always **rendered** (never symlinked). After editing `core/rules.md`, re-run the deploy.
 
 **Settings:** which model each role uses and `max_parallel` come from, highest first: the `--max-parallel` flag → your `~/.agent-memory/settings.toml` (per tool: `[models.claude-code]`, `[models.codex]`, …) → `profiles/<name>.toml`. A specialist without its own model uses `specialist`. An empty string means the agent inherits the session model. In Claude Code, a `lead` model set in `settings.toml` is written into `settings.json`; otherwise deploy prints where to set it. `/setup` asks for these defaults and writes `settings.toml`.
+
+### Deployment checks and output protection
+
+For all three clients, run `--dry-run` to validate the same inputs without
+writes. Invalid configuration, missing required sources, unsafe targets or
+uneditable required roots stop deployment before replacement. Incomplete steps
+return 2. CLI argument errors also return nonzero. A later filesystem error
+can leave a partial install. Resolve the cause and redeploy from this checkout.
+There is no automatic rollback. Historical agent or skill names alone never
+authorize retirement. Reconcile collisions and custom managed role fields first.
+
+User settings are optional. `max_parallel` and `heavy_log_keep` are positive
+integers. `min_free_disk_gb` is finite and nonnegative. Role values are model
+IDs or empty to inherit. The local renderer has no `auto_compact_window` setting.
+`--no-hook` skips installing hooks and Codex roots, preserves existing hooks
+and still disables Claude attribution. With automatic wrapping absent use the
+manual queue invocation. Existing wrappers recognize already queued commands.
+
+| Boundary | Claude Code | Codex |
+| --- | --- | --- |
+| Before tool use | `settings.json` guard for shell and file tools, separate existing queue wrapper | `hooks.json` guard for Bash (including unified exec) and apply_patch. Queue invocation remains explicit to preserve approval semantics. |
+| Tool results | PostToolUse requests a shape-preserving `updatedToolOutput` | PostToolUse requests a block with fixed feedback for sensitive Bash/MCP results. It cannot supply an equivalent typed replacement. |
+| Activation | Reload settings in a new session. Check client policy and hook support. | Review and trust each new or changed definition in `/hooks`. Untrusted hooks are skipped. No trust bypass or Windows sandbox activation. |
+
+These are best-effort checks on supported tool paths. They cannot control arbitrary
+programs, shell expansion, client transcripts, prior writes or telemetry. Hooks can
+fail or time out. Never put secrets in command lines. Use a project helper and
+bounded, masked results. Explicit secret files, whole environment dumps, destructive
+Git/database actions and common upload forms are guarded. Literal cleanup below
+`.output/` is for task-owned generated files only. Prefer automatically cleaned
+temporary directories. Use `worktrees.py clean` for verified agent worktrees.
+Safe templates and ordinary Gradle builds remain available. On a mixed properties
+file, use an anchored SDK-only lookup such as `grep '^sdk\.dir=' local.properties`.
+Keep the existing authorization rules even when a guard is silent.
+
+Use `python ~/.agent-workflows/bin/redact.py text` on stdin for manual masking
+and `python ~/.agent-workflows/bin/redact.py check --staged` before an authorized
+commit (use `python3` on POSIX). Exit 0 means no matches, 1 means findings and
+2 means incomplete inspection. Inspect the staged diff manually as well, including
+binary files. No Git hook or index change. See the [Claude hook contract](https://code.claude.com/docs/en/hooks)
+and [Codex hook contract](https://developers.openai.com/codex/hooks/).
+
+### Permission, input and stall monitoring
+
+The first observed event starts a single per-user supervisor. It ends after an update and
+the next event starts the new version. It persists only
+local state codes, opaque project/session references and timestamps. From a
+project root, `watchdog.py project` prints the project reference shown in Windows
+toasts. Open the client to see and answer the actual request. The supervisor
+never reads or stores transcripts and sends no network traffic.
+
+| Client | Observed events and limits |
+| --- | --- |
+| Claude Code | Immediate `PermissionRequest`, tool start/result/failure, `AskUserQuestion`, MCP elicitation, streamed display progress, Stop, StopFailure and Interrupt. The terminal `Notification` fallback for a sandbox network prompt can arrive after Claude's own roughly six-second delay. Ordinary idle prompts are ignored. |
+| Codex | `PermissionRequest`, supported tool calls and results, prompt/turn boundaries and model request outcomes. In `/hooks`, review and trust the new `watchdog_codex.py` commands before relying on them. Approval replies and some user-input paths have no dedicated hook. A later matching result or turn boundary resolves the recorded wait. A plain-text shell result establishes settlement. Exit status requires structured metadata or the heavy queue. |
+| OpenCode | The existing V2 plugin observes permission requests/replies, form creation/reply/cancellation, tool start/outcome, and execution/model/streaming states. Reload the client to pick up a changed local plugin. The existing permission policy determines whether approval is requested. The command guard and output redaction are not installed for OpenCode. |
+
+Permission and input notices are deduplicated and receive one reminder after 120
+seconds. A toast Windows did not accept is retried up to three times. Claude Code and
+Codex report no event when the owner approves. A queued command clears its wait as soon
+as it reaches the queue. Any other approved command clears it with its result, denial or
+the end of the turn, so one that runs past 120 seconds can still get the reminder.
+An ordinary tool failure raises no toast, because the agent already sees it. A failed model
+turn, an expired deadline and the third equivalent failure within ten minutes of each other
+do. The queue also tells the agent to stop retrying at that point.
+An unresolved operation without progress becomes `SUSPECTED_STALL` and requests
+inspection. A healthy idle session has no stall timer. A quiet active operation may
+be reported as suspected when the client has no observable progress event. A queue run inside
+a Codex sandbox cannot record its progress, because the monitor folder is deliberately not a
+writable root, so a long build there can be reported as suspected. Suspected
+stalls do not terminate anything. The queue alone enforces owned execution deadlines.
+
+```powershell
+$agentBin = Join-Path $env:USERPROFILE '.agent-workflows/bin'
+python "$agentBin/watchdog.py" status
+python "$agentBin/watchdog.py" test-notification
+python "$agentBin/watchdog.py" start
+python "$agentBin/watchdog.py" stop
+python "$agentBin/watchdog.py" uninstall
+```
+
+`stop` disables automatic restart until `start`. `uninstall` also erases the
+monitor database and leaves deployed observers inert. Both operations preserve
+the heavy queue and original client security settings. When
+Windows notifications are turned off for the account, that setting is left alone and a
+small topmost window appears instead. It does not take focus and closes after 110 seconds.
+The monitor records whether the toast was submitted or the window was drawn. Windows can
+still hide a toast banner through Focus or notification settings.
+
+### Android test preflight
+
+Use the read-only, serial-specific `android_preflight.py` checks after task-specific
+authorization and before the first runtime action. Run `python android_preflight.py
+--help` from the installed shared bin directory for inputs. The command checks
+local SDK/wrapper/build artifacts and the selected device and instrumentation. It
+requires prior evidence for backend, data, and acceptance criteria. See [Android runtime testing](core/guidelines/ui-testing-platforms.md#android-kotlin-compose-or-xml).
 
 ### Personal memory
 
@@ -125,7 +237,7 @@ Flat on purpose, to keep token use low without dropping checks:
 How they work together:
 
 - The Lead hands down a full **brief** (goal, exact files, acceptance criteria) and gets back a **report** with evidence (the heavy-queue summaries).
-- **One audit, two stages:** spec compliance first (bounced at once on a miss), then quality, performance included. Rework goes back to the same agent, at most twice.
+- **One audit, three stages:** spec compliance first (bounced at once on a miss), pattern conformance, then quality, performance included. Rework goes back to the same agent, at most twice.
 - **`max_parallel`** caps code-changing agents (default from settings; Pro 1, Max 3). The Lead asks once per session, at the first task that would spawn agents: the default, its recommendation for the task, or your own number.
 - **Worktrees** only when file lists overlap or a task is experimental. They share one `.git`. Their changes are applied to your checkout **uncommitted**, tested there, then the worktree and its `agent/*` branch are removed. A task isn't done while one of its worktrees exists.
 
@@ -136,12 +248,16 @@ Roles are not models, so the same protocol runs on any LLM set; without subagent
 Test runners, builds, type-checks and linters (`npm test`, `ng build`, `tsc`, `jest`, `vitest`, `pytest`, `docker build`, `cargo test`, …) wait for one of **2 slots**, shared across every session, project and tool on the machine. They run at **below-normal CPU priority**.
 
 - Cheap commands (`grep`, `git`, `ls`, reading files) are never queued. Neither are dev servers or watch mode (`ng serve`, `npm run dev`, `--watch`), because they never finish.
-- On POSIX, a crashed caller's supervisor stops its workload before releasing the OS file lock. Cancellation and normal shell exit also clean up remaining background workers. Windows has no supervisor: the wrapper holds the slot and the OS frees the lock when it exits.
+- On POSIX, the per-command supervisor owns the workload and keeps the slot through cleanup. On Windows, the foreground shell starts only after its launcher joins a private Job. Cancellation, wrapper death, or an execution timeout cleans up owned Job members. On normal Windows shell exit the queue drains output for a bounded interval and allows an intentionally detached child to continue.
 - POSIX workers use a process group. Linux also cleans up adopted descendants that create a separate session. On macOS, descendants that deliberately detach from the process group are outside this cleanup guarantee.
 - A heavy command that calls another heavy command doesn't wait in the queue twice.
+- Automatic wrappers close unavailable stdin. Run interactive tools in an attended terminal. PowerShell background launches with tool pipe redirection or `-NoNewWindow` need `-Wait` for finite work, or an independent hidden process without inherited tool handles for a service.
+- Queue status shows `QUEUED` separately from `RUNNING`, elapsed time and time since observed output. An execution deadline returns 124, distinct from queue wait expiry (75). Existing Gradle daemons are outside the workload; queued Gradle defaults to a one-shot launch. Keep services, device tooling and watch processes outside a queued build command.
 - If the lock dir can't be written (e.g. a sandbox without it in its writable roots), the command still runs, unqueued, with a warning.
+- **Unicode is kept end to end.** The hook reads its JSON as strict UTF-8 (input that is not UTF-8 is left unwrapped and unchanged); bash gets the command through the environment and PowerShell through `-EncodedCommand`; the log preserves non-sensitive output bytes and masks detected secrets before writing, and the summary is written as UTF-8, with bytes that are not UTF-8 shown as `\xNN` escapes, never as `U+FFFD`.
+- **`--shell powershell` requires PowerShell 7 (`pwsh`).** Without it the queue exits 127 with instructions instead of falling back to Windows PowerShell 5.1, which reads and writes BOM-less UTF-8 files as ANSI (Greek became `?`). Every queued PowerShell command starts with UTF-8 console output and `$OutputEncoding`, so its stdout, stderr and native output do not depend on the caller's console code page, and runs with `-OutputFormat Text` so stderr stays plain text rather than CLIXML.
 
-**Output summaries.** The full output goes to `~/.agent-workflows/logs/<project>-<hash>/` (newest `heavy_log_keep` kept, default 20) and the agent sees a summary instead: one line on success, otherwise the failures with `file:line`, capped at ~60 lines. Parsers cover jest, vitest, Playwright, pytest, cargo, tsc / `ng build` and eslint; anything else gets error-like lines plus the tail. The exit code is always the command's own, and a failure is never summarized to nothing. Use `run --raw` or `HEAVY_RAW=1` for raw output.
+**Output summaries.** The full output goes to `~/.agent-workflows/logs/<project>-<hash>/` (newest `heavy_log_keep` kept, default 20) and the agent sees a summary instead. Parsers cover jest, vitest, Playwright, pytest, cargo, tsc / `ng build` and eslint. Ordinary completion preserves the command's exit code. Use `run --raw` or `HEAVY_RAW=1` for unsummarized, masked output. An unsafe or oversized line (over 1 MiB) withholds the remaining stream with a warning.
 
 ```sh
 python3 ~/.agent-workflows/bin/heavy.py status                                # what's running
@@ -152,11 +268,19 @@ python3 ~/.agent-workflows/bin/heavy.py run --shell bash -- "npm test"        # 
 | --- | --- | --- |
 | `AW_HEAVY_SLOTS` | `2` | concurrent heavy commands |
 | `AW_HEAVY_MAX_WAIT` | `480` | seconds to wait for a slot before giving up (exit 75). Keep it under Claude Code's 10-minute tool timeout |
+| `AW_HEAVY_GRADLE_SECONDS` | `2700` | Gradle execution budget in seconds after acquiring the slot |
+| `AW_HEAVY_BUILD_SECONDS` | `1800` | other builds |
+| `AW_HEAVY_TEST_SECONDS` | `1200` | test runners |
+| `AW_HEAVY_CHECK_SECONDS`, `AW_HEAVY_SHELL_SECONDS` | `900` | lint, type checks and explicitly queued shell commands |
+| `AW_STALL_<OPERATION>_SECONDS` | varies by operation | passive lack-of-progress threshold, independent of the execution deadline |
 | `AW_HEAVY_DIR` | `~/.agent-workflows/heavy` | lock directory |
 | `AW_HEAVY_LOG_DIR` | `~/.agent-workflows/logs` | full-output logs |
-| `HEAVY_RAW` | unset | `1` = raw output, no summary |
+| `HEAVY_RAW` | unset | `1` = masked output, no summary |
 
-Claude Code: the hook rewrites matching `Bash`/`PowerShell` commands. Normal permission prompts still apply to the rewritten command.
+Claude Code's foreground shell limit is 10 minutes. Use the client's background tool mode
+for a workload that can exceed it. Normal permission prompts apply to the rewritten command.
+OpenCode includes the queue and execution budgets in its shell wrapper timeout. A queue execution
+budget of `0` disables that operation's execution deadline. A suspected stall remains observable.
 
 ## Where the tokens go (Claude Code)
 
