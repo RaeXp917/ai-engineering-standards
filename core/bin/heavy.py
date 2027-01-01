@@ -20,6 +20,7 @@ Environment:
     AW_HEAVY_<OP>_SECONDS  execution deadline for GRADLE, BUILD, TEST, CHECK or SHELL (0 disables)
     AW_HEAVY_DIR       lock directory (default ~/.agent-workflows/heavy)
     AW_HEAVY_HELD      set to 1 in the child; nested `run` skips the queue
+    AW_HEAVY_GRADLE_DAEMON  set to 0 for a one-shot Gradle in every queued build
     AW_HEAVY_CMD       command for `--from-env` (avoids PowerShell 5.1 mangling
                        embedded double quotes when passing args to native exes)
     HEAVY_RAW          set to 1 to print raw output instead of a summary
@@ -75,6 +76,7 @@ ENV_SLOTS = "AW_HEAVY_SLOTS"
 ENV_MAX_WAIT = "AW_HEAVY_MAX_WAIT"
 ENV_DIR = "AW_HEAVY_DIR"
 ENV_HELD = "AW_HEAVY_HELD"
+ENV_GRADLE_DAEMON = "AW_HEAVY_GRADLE_DAEMON"
 ENV_CMD = "AW_HEAVY_CMD"
 ENV_BASH_CMD = "AW_HEAVY_BASH_CMD"
 ENV_RAW = "HEAVY_RAW"
@@ -85,6 +87,9 @@ DEFAULT_SLOTS = 2
 DEFAULT_MAX_WAIT_SECONDS = 480
 DEFAULT_DIR = Path.home() / ".agent-workflows" / "heavy"
 DEFAULT_LOG_DIR = Path.home() / ".agent-workflows" / "logs"
+# Outside DEFAULT_DIR, which is a writable root of the Codex sandbox.
+GRADLE_DAEMON_DIR = Path.home() / ".agent-workflows" / "gradle"
+GRADLE_DAEMON_IDLE_MS = 10 * 60 * 1000
 DEFAULT_SETTINGS = Path.home() / ".agent-memory" / "settings.toml"
 DEFAULT_LOG_KEEP = 20
 PROJECT_HASH_CHARS = 8
@@ -341,6 +346,27 @@ def service_command(command: str) -> bool:
     return False
 
 
+def gradle_registry(index: int) -> Path | None:
+    """The daemon registry private to a held slot, or None when the build must run one-shot.
+
+    A daemon makes a routine Android build about three times faster. The slot lock leaves it one
+    user at a time, so the queue owns it: a deadline or cancellation ends it with the build.
+    A sandboxed Codex command must neither reach a daemon outside its sandbox nor leave one behind
+    for others, and an unidentified caller could be one. On POSIX the queue ends every descendant.
+    """
+    if not IS_WINDOWS or os.environ.get(ENV_GRADLE_DAEMON) == "0":
+        return None
+    try:
+        from watchdog import client_process
+    except ImportError:
+        return None  # compatible with previous installs during deployment
+    caller = client_process("heavy")
+    if caller is None or caller not in (client_process("claude-code"), client_process("opencode")):
+        return None
+    registry = GRADLE_DAEMON_DIR / f"slot-{index}"
+    return None if " " in str(registry) else registry  # GRADLE_OPTS is split on spaces
+
+
 class Execution:
     """Progress observed from the owned foreground command's actual output."""
 
@@ -356,6 +382,7 @@ class Execution:
         self.info = None
         self.ended = None
         self.abort_state = None
+        self.gradle_registry = None
 
     def report(self, state: str, queue_limit: float | None = None, *, operation: str | None = None) -> None:
         if self.observed:
@@ -603,8 +630,13 @@ def _run_child(shell: str, command: str, cancelled: threading.Event | None = Non
         execution.report("WAITING_INPUT")
         return EXIT_INPUT_REQUIRED
     if execution.operation == "gradle":
-        # The queue owns this build and its one-shot workers. Do not start a persistent Gradle daemon in it.
-        env["GRADLE_OPTS"] = (env.get("GRADLE_OPTS", "") + " -Dorg.gradle.daemon=false").strip()
+        # The queue owns this build: one-shot workers, or the daemon private to the held slot.
+        # Never a shared daemon, which a deadline could neither stop safely nor leave running.
+        registry = execution.gradle_registry
+        options = "-Dorg.gradle.daemon=false" if registry is None else (
+            f"-Dorg.gradle.daemon=true -Dorg.gradle.daemon.registry.base={registry.as_posix()} "
+            f"-Dorg.gradle.daemon.idletimeout={GRADLE_DAEMON_IDLE_MS}")
+        env["GRADLE_OPTS"] = f"{env.get('GRADLE_OPTS', '')} {options}".strip()
     # Only the parent writes the log. Raw mode keeps separate, masked streams.
     kwargs: dict = {"env": env, "stdout": subprocess.PIPE,
                     "stderr": subprocess.STDOUT if out is not None else subprocess.PIPE}
@@ -652,6 +684,13 @@ def _run_child(shell: str, command: str, cancelled: threading.Event | None = Non
         execution.ended = time.monotonic()
         if job is not None:
             job.close()
+        if execution.abort_state and execution.gradle_registry is not None:
+            from heavy_windows import stop_gradle_daemons
+
+            # Job members have ended. A daemon from an earlier build is outside this Job.
+            stopped = stop_gradle_daemons(execution.gradle_registry)
+            if stopped:
+                print(f"[heavy] stopped {stopped} Gradle daemon(s) of this queue slot.", file=sys.stderr)
         for reader in readers:
             reader.join()
     return code
@@ -763,6 +802,7 @@ def _run_owned(shell: str, command: str, cancelled: threading.Event | None = Non
     info_path = directory / f"slot-{index}.json"
     try:
         execution.info = info_path
+        execution.gradle_registry = gradle_registry(index)
         return _execute(shell, command, cancelled, handle, out, execution)
     finally:
         try:

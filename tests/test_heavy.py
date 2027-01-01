@@ -1,6 +1,7 @@
 """Tests for core/bin/heavy.py. Run: python -m unittest tests.test_heavy -v"""
 
 import base64
+import contextlib
 import io
 import json
 import ctypes
@@ -777,6 +778,71 @@ class SummaryRunTests(unittest.TestCase):
         self.assertEqual(proc.returncode, 2)
         self.assertIn("still-ran", proc.stdout)
         self.assertIn("log dir unavailable", proc.stderr)
+
+
+@unittest.skipUnless(os.name == "nt", "slot-owned Gradle daemons exist on Windows only")
+class GradleDaemonTests(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory(prefix="heavy-gradle-")
+        self.addCleanup(temporary.cleanup)
+        self.dir = Path(temporary.name)
+
+    def spawn(self, code="input()"):
+        child = subprocess.Popen([sys.executable, "-c", code], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+        for cleanup in (child.stdout.close, child.stdin.close, lambda: child.wait(5), child.kill):
+            self.addCleanup(cleanup)
+        return child
+
+    def test_only_an_identified_unsandboxed_client_gets_the_private_daemon(self):
+        import watchdog
+
+        claude, codex = (11, 1), (22, 2)
+        cases = (("claude", claude, {"claude-code": claude}, {}, True),
+                 ("codex inside claude", codex, {"claude-code": claude, "codex": codex}, {}, False),
+                 ("unidentified", None, {}, {}, False),
+                 ("switched off", claude, {"claude-code": claude}, {heavy.ENV_GRADLE_DAEMON: "0"}, False))
+        for name, nearest, clients, env, expected in cases:
+            with self.subTest(name), mock.patch.dict(os.environ, env), mock.patch.object(
+                    watchdog, "client_process", lambda client: nearest if client == "heavy" else clients.get(client)):
+                self.assertEqual(heavy.gradle_registry(1) is not None, expected)
+
+    def test_deadline_ends_the_private_daemon_and_normal_completion_keeps_it(self):
+        import heavy_windows
+
+        for command, seconds, calls in (("echo ok", 30, 0), ("sleep 20", 0.3, 1)):
+            with self.subTest(command=command), mock.patch.object(
+                    heavy_windows, "stop_gradle_daemons", return_value=1) as stop, \
+                    contextlib.redirect_stderr(io.StringIO()):
+                execution = heavy.Execution(self.dir, command)
+                execution.operation, execution.seconds = "gradle", seconds
+                execution.gradle_registry = self.dir / "slot-0"
+                with open(self.dir / "out.log", "wb") as out:
+                    heavy._run_child("bash", command, out=out, execution=execution)
+                self.assertEqual(stop.call_count, calls)
+
+    def test_stops_registered_daemons_with_workers_but_no_reused_pid_or_stranger(self):
+        import heavy_windows
+
+        folder = self.dir / "9.9"
+        folder.mkdir()
+        stale = folder / "stale"
+        stale.write_text("")
+        time.sleep(1.5)
+        worker = "import subprocess,sys;c=subprocess.Popen([sys.executable,'-c','import time;time.sleep(60)']);print(c.pid,flush=True);input()"
+        daemon, reused, stranger = self.spawn(worker), self.spawn(), self.spawn()
+        worker_pid = int(daemon.stdout.readline())
+        worker_born = heavy_windows.process_born(worker_pid)
+        (folder / f"daemon-{daemon.pid}.out.log").write_text("")
+        stale.rename(folder / f"daemon-{reused.pid}.out.log")  # an older daemon had this PID
+        real = heavy_windows.process_parents()
+        named = {pid: (parent, "java.exe" if pid in (daemon.pid, reused.pid, stranger.pid) else name)
+                 for pid, (parent, name) in real.items()}
+        with mock.patch.object(heavy_windows, "process_parents", return_value=named):
+            self.assertEqual(heavy_windows.stop_gradle_daemons(self.dir), 1)
+        self.assertEqual(heavy_windows.process_born(daemon.pid), 0)  # ended before the slot is released
+        self.assertNotEqual(heavy_windows.process_born(worker_pid), worker_born)
+        self.assertIsNone(reused.poll())
+        self.assertIsNone(stranger.poll())
 
 
 class HookTests(unittest.TestCase):

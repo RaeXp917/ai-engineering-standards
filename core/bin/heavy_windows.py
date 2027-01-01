@@ -4,6 +4,7 @@ import msvcrt
 import os
 import subprocess
 from ctypes import wintypes
+from pathlib import Path
 
 
 KILL_ON_JOB_CLOSE = 0x2000
@@ -15,6 +16,10 @@ SYNCHRONIZE = 0x00100000
 ERROR_INVALID_PARAMETER = 87
 SNAPSHOT_PROCESSES = 2
 INVALID_HANDLE = ctypes.c_void_p(-1).value
+UNIX_EPOCH_FILETIME = 116444736000000000
+# A daemon creates its log within moments of starting. This tells it from a reused PID.
+DAEMON_LOG_DELAY_SECONDS = 120
+TERMINATION_WAIT_MS = 3000
 
 
 class BasicLimits(ctypes.Structure):
@@ -46,6 +51,7 @@ kernel.OpenProcess.restype = wintypes.HANDLE
 kernel.AssignProcessToJobObject.argtypes = [wintypes.HANDLE, wintypes.HANDLE]
 kernel.TerminateJobObject.argtypes = [wintypes.HANDLE, wintypes.UINT]
 kernel.CloseHandle.argtypes = [wintypes.HANDLE]
+kernel.TerminateProcess.argtypes = [wintypes.HANDLE, wintypes.UINT]
 kernel.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
 kernel.GetProcessTimes.argtypes = [wintypes.HANDLE] + [ctypes.POINTER(wintypes.FILETIME)] * 4
 kernel.CreateToolhelp32Snapshot.argtypes = [wintypes.DWORD, wintypes.DWORD]
@@ -90,6 +96,44 @@ def process_parents() -> dict[int, tuple[int, str]]:
         return found
     finally:
         kernel.CloseHandle(snapshot)
+
+
+def stop_process(pid: int, born: int) -> None:
+    """End exactly the process that started at `born`, never a later one with the same PID."""
+    handle = kernel.OpenProcess(PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, False, pid)
+    if not handle:
+        return
+    try:  # the open handle keeps the PID from being reused between the check and the call
+        if process_born(pid) == born and kernel.TerminateProcess(handle, 1):
+            # A large JVM needs a moment to exit. The next build must not find it.
+            kernel.WaitForSingleObject(handle, TERMINATION_WAIT_MS)
+    finally:
+        kernel.CloseHandle(handle)
+
+
+def stop_gradle_daemons(registry: Path) -> int:
+    """End the Gradle daemons started in this private registry, and their workers."""
+    processes = process_parents()
+    owned = {}
+    for log in registry.glob("*/daemon-*.out.log"):
+        pid = log.name.removeprefix("daemon-").removesuffix(".out.log")
+        if not pid.isdigit() or processes.get(int(pid), (0, ""))[1].lower() != "java.exe":
+            continue
+        born = process_born(int(pid))
+        created = log.stat().st_ctime  # the creation time on Windows
+        delay = created - ((born or 0) - UNIX_EPOCH_FILETIME) / 1e7
+        if born and -1 <= delay <= DAEMON_LOG_DELAY_SECONDS:
+            owned[int(pid)] = born
+    daemons, pending = len(owned), list(owned)
+    while pending:
+        parent = pending.pop()
+        for pid, (parent_pid, _) in processes.items():
+            if parent_pid == parent and pid not in owned and (born := process_born(pid)) and born >= owned[parent]:
+                owned[pid] = born
+                pending.append(pid)
+    for pid, born in owned.items():
+        stop_process(pid, born)
+    return daemons
 
 
 class Job:
