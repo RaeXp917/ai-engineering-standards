@@ -4,6 +4,7 @@ Every deploy goes into a throwaway fake home, never the real ~/.claude etc.
 """
 
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -406,6 +407,46 @@ class CodexWritableRootTests(unittest.TestCase):
         updated = deploy.add_codex_writable_root(text, "/h/heavy")
         self.assertEqual(tomllib.loads(updated)["sandbox_workspace_write"],
                          {"network_access": True, "writable_roots": ["/h/heavy"]})
+
+
+class CodexHookLaunchTests(DeployCase):
+    """A hook that its client cannot start protects nothing, however well the script is tested."""
+
+    def hooks(self):
+        return json.loads((self.home / ".codex" / "hooks.json").read_text(encoding="utf-8"))["hooks"]
+
+    @unittest.skipUnless(os.name == "nt", "Codex uses PowerShell for hooks on Windows")
+    def test_every_hook_starts_in_the_shells_codex_can_use(self):
+        target = self.home / ".codex"
+        target.mkdir(parents=True)
+        python = Path(sys.executable).as_posix()
+        guard = (self.home / ".agent-workflows" / "bin" / "guard.py").as_posix()
+        old = {"type": "command", "command": f'"{python}" "{guard}" hook'}  # the form PowerShell rejected
+        (target / "hooks.json").write_text(json.dumps({"hooks": {"PreToolUse": [
+            {"matcher": "^(Bash|apply_patch)$", "hooks": [old]}]}}), encoding="utf-8")
+        self.assertOk(self.deploy("codex", target))
+        commands = {hook["command"] for groups in self.hooks().values() for group in groups for hook in group["hooks"]}
+        self.assertEqual(len(commands), 3)  # guard, redaction and watchdog: the old form was replaced
+        call = json.dumps({"hook_event_name": "Other", "tool_name": "Bash", "tool_response": "password=" + "x" * 12,
+                           "tool_input": {"command": "git reset --hard"}})
+        for shell in (["pwsh", "-NoProfile", "-Command"], ["powershell", "-NoProfile", "-Command"]):
+            if not shutil.which(shell[0]):
+                continue
+            for command in commands:
+                with self.subTest(shell=shell[0], command=command):
+                    result = subprocess.run([*shell, command], input=call, capture_output=True, text=True,
+                                            timeout=RUN_TIMEOUT)
+                    self.assertOk(result)
+                    self.assertEqual(result.stderr, "")
+                    if "guard.py" in command:
+                        self.assertIn('"deny"', result.stdout)
+                    if "redact.py" in command:
+                        self.assertIn('"block"', result.stdout)
+
+    @unittest.skipUnless(os.name == "nt", "Codex uses PowerShell for hooks on Windows")
+    def test_interpreter_path_with_spaces_uses_the_call_operator(self):
+        with mock.patch.object(deploy.sys, "executable", "C:\\Program Files\\py\\python.exe"):
+            self.assertTrue(deploy.codex_hook_command(Path("guard.py")).startswith('& "'))
 
 
 class OpencodeDeployTests(DeployCase):

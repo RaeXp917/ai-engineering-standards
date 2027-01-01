@@ -369,6 +369,16 @@ def hook_command(script_path: Path, action: str = "hook") -> str:
     return f'"{Path(sys.executable).as_posix()}" "{script_path.as_posix()}"' + (f" {action}" if action else "")
 
 
+def codex_hook_command(script_path: Path, action: str = "hook") -> str:
+    """Codex on Windows runs hooks through PowerShell, where a leading quoted path is only a string."""
+    command = hook_command(script_path, action)
+    if os.name != "nt":
+        return command
+    if " " in sys.executable:
+        return "& " + command
+    return command.replace(f'"{Path(sys.executable).as_posix()}"', sys.executable, 1)  # also valid in cmd
+
+
 def session_hook_command(worktrees_path: Path) -> str:
     return f'"{Path(sys.executable).as_posix()}" "{worktrees_path.as_posix()}" list --quiet'
 
@@ -435,13 +445,13 @@ def _upsert_command_hook(settings: dict, event: str, hook_id: str, command: str,
     """Refresh our hook entry for `event` in place, or append it."""
     entries = settings.setdefault("hooks", {}).setdefault(event, [])
     # A user script can have the same basename. Only refresh this installed path.
-    managed = command.split('" "', 1)[-1]
+    managed = command.rsplit(' "', 1)[-1]
     if not managed.endswith(hook_id):
         raise ValueError(f"{event}: unexpected managed hook command")
     found = False
     for entry in entries[:]:
         for hook in entry["hooks"][:]:
-            if hook["type"] != "command" or hook["command"].split('" "', 1)[-1] != managed:
+            if hook["type"] != "command" or hook["command"].rsplit(' "', 1)[-1] != managed:
                 continue
             if not found and entry.get("matcher") == matcher:
                 hook["command"] = command
@@ -781,22 +791,23 @@ class Deployer:
                                     session_hook_command(scripts / "worktrees.py"),
                                     lead_model if self.hook else None, install_hooks=self.hook)
         if self.hook:
+            launch = hook_command if claude else codex_hook_command
             matcher = "Bash|PowerShell|Read|Edit|Write|MultiEdit|Grep|Glob" if claude else "^(Bash|apply_patch)$"
             _upsert_command_hook(merged, "PreToolUse", 'guard.py" hook',
-                                 hook_command(scripts / "guard.py"), matcher)
+                                 launch(scripts / "guard.py"), matcher)
             action = "hook" if claude else "codex-hook"
-            output_filter = hook_command(scripts / "redact.py", action)
+            output_filter = launch(scripts / "redact.py", action)
             _upsert_command_hook(merged, "PostToolUse", f'redact.py" {action}', output_filter,
                                  None if claude else "^(Bash|mcp__.*)$")
             observer = WATCHDOG_ADAPTER[self.tool.name]
             for event, matcher in WATCHDOG_EVENTS[self.tool.name].items():
-                _upsert_command_hook(merged, event, f'{observer}"', hook_command(scripts / observer, ""),
+                _upsert_command_hook(merged, event, f'{observer}"', launch(scripts / observer, ""),
                                      matcher, timeout=1 if event in {"SessionEnd", "Interrupt"} else 2)
             validate_hooks(merged, path)
             for event, groups in merged["hooks"].items():
                 for group in groups:
                     for handler in group["hooks"]:
-                        if handler.get("command", "").startswith(f'"{Path(sys.executable).as_posix()}" "{scripts.as_posix()}/'):
+                        if handler.get("command", "").rsplit(' "', 1)[-1].startswith(f"{scripts.as_posix()}/"):
                             if handler.get("async") or handler.get("if") or handler.get("once"):
                                 raise ValueError(f"{path}: {event} requires unconditional synchronous hooks")
         if merged != settings:
