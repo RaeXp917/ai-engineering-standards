@@ -20,6 +20,57 @@ Moving or renaming a Kotlin file or class also moves its `package` declaration a
 
 Preserve MVVM/Clean: `Presentation → Domain ← Data`. A documented project-specific architecture or deliberate contract wins over this default; state the reason in the change.
 
+## Runtime test preflight
+
+Builds, JVM tests and lint are the normal agent validation level. Physical-device
+or emulator acceptance, APK installation, device interaction and live backend
+operations require authorization for the current task. An existing connected
+device, running emulator or debugging permission is environment state.
+
+Before an authorized runtime test, use the shared
+`~/.agent-workflows/bin/android_preflight.py` with the project root, SDK,
+explicit ADB serial, built AGP `output-metadata.json`, variant, application ID,
+installed test package/runner and observable success criterion. Its bounded
+read-only checks verify the wrapper files, Java launch, SDK tools, selected
+device state, completed boot, known focused permission dialogs and installed
+instrumentation target. Pass each required permission as
+`--permission android.permission.NAME=granted` or `=denied`.
+
+Record prior evidence for task authorization, the intended device/profile,
+blocking dialogs, backend or mock availability and isolated test data. The
+`--runtime-authorized`, `--dialogs-reviewed`, `--backend-ready` and
+`--test-data-ready` flags attest those already established facts. The executable
+reports those attestations separately from its machine checks. Review the
+project's required Java/Gradle/AGP compatibility and the exact installation
+result before execution. A passing preflight establishes prerequisites.
+
+The executable checks an existing local ADB server on loopback port 5037 and
+compares its protocol version with the native client's local version output.
+Its device diagnostics use fixed read-only smart-socket queries and bounded
+shell-v2 output frames. This avoids native ADB's implicit server start/restart
+behavior. An unavailable or incompatible server requires the owner's normal
+tooling to resolve. Each diagnostic has an absolute deadline and a shared
+one-MiB stdout/stderr capture limit.
+
+Use a deadline for preflight, every ADB/tool call and the test execution itself.
+Queue wait and build/test execution have separate budgets. Select the intended
+serial explicitly for every device command. On missing, offline, unauthorized,
+boot-blocked or dialog-blocked state, stop the test and notify the owner through
+the shared local supervisor. Never use an indefinite `adb wait-for-device`,
+select a replacement device, restart shared ADB, grant permissions, clear app
+data or change device-wide settings as an automatic recovery.
+
+Verify every authorized action through fresh observable evidence. A successful
+shell exit alone does not establish a rendered screen, completed installation,
+backend mutation or acceptance result. Store sanitized diagnostics under the
+project's ignored `.output/android/` folder and preserve the original failure.
+
+Specialized skills load on demand for CLI inspection (`android-cli`), permission
+security (`android-permissions-security`), ANRs (`anr-audit-and-fix`), profiling
+(`android-profiler`), Compose performance (`jetpack-compose-performance`), R8
+reports (`r8-analyzer`) and existing test infrastructure (`android-testing-setup`).
+Shared engineering policy remains in this guideline and its linked owners.
+
 ## No hardcoded UI text or colors
 
 Always on for every Android/Kotlin task. Never hardcode user-facing text or UI colors in implementation code: screens, composables, fragments, activities, adapters, dialogs, ViewModels or feature code.

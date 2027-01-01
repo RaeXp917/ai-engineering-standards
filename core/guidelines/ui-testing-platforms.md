@@ -31,20 +31,31 @@ Playwright can't launch a Tauri webview directly. In order of preference:
 
 ## Android (Kotlin, Compose or XML)
 
-- **Component level:** Compose UI tests (`createComposeRule()`, `onNodeWithText(...).performClick()`, `assertIsDisplayed()`), or Espresso for XML views. Instrumented: `./gradlew connectedDebugAndroidTest`; JVM-only with Robolectric where the project uses it.
-- **Open the app and look:**
-  ```sh
-  emulator -avd <name> -no-snapshot-save &        # or a device the user connected
-  adb wait-for-device
-  ./gradlew installDebug
-  adb shell am start -n <applicationId>/<.MainActivity>
-  adb exec-out screencap -p > .output/screenshots/home.png
-  adb shell uiautomator dump /sdcard/ui.xml && adb pull /sdcard/ui.xml .output/ui.xml   # element tree
-  adb shell input tap <x> <y>      # or: input text "...", keyevent KEYCODE_BACK
-  ```
-  Read the element tree for text and bounds instead of guessing coordinates from the image.
-- **Flows:** Maestro, with YAML flows committed in the repo (e.g. `.maestro/login.yaml`: `launchApp`, `tapOn: "Log in"`, `inputText`, `assertVisible`). Run `maestro test .maestro/`; `maestro hierarchy` shows the current screen's elements. Use `clearState: true` or a fresh install, never the user's real app data.
-- **Restrictions and costs:** the emulator needs hardware acceleration (Windows Hypervisor Platform), roughly 10 GB+ for the SDK and a system image, and several GB of RAM. Maestro needs Java 17+ (`JAVA_HOME` set); on Windows install it from the release zip on PATH. Check these before suggesting an emulator run.
+- **Component level:** use the project's Compose UI tests or Espresso for XML
+  views, with JVM-only Robolectric tests where the project already uses them.
+  Builds, JVM tests and lint are the normal agent validation level.
+- **Runtime authorization:** device/emulator acceptance, APK installation, app
+  interaction and live backend operations need authorization for the task.
+  Follow the [Android preflight](languages/kotlin-android.md#runtime-test-preflight).
+  Verify the selected project, built artifact, variant, application ID, runner,
+  serial, permission states, dialogs, backend/test data and success criteria.
+- **Bounded execution:** give every ADB command and test an operation-specific
+  deadline. Use `adb -s <serial>` for each device command. Read `devices -l`,
+  `get-state` and `getprop sys.boot_completed` within finite budgets. Report
+  missing/offline/unauthorized devices and boot or permission blockers immediately.
+  The shared preflight records waiting state and requests local notification.
+- **Observe and act:** after authorization, inspect a fresh semantic UI tree or
+  screenshot before interacting. Read text, resource IDs, enabled state and bounds
+  to locate controls. Verify the resulting state after every action. Use unique
+  task-owned diagnostic filenames under `.output/android/`, filter sensitive
+  content and inspect captures before sharing them.
+- **Flows:** reuse Maestro when installed and relevant to the project. Its YAML
+  assertions and hierarchy inspection provide observable results. Use an isolated
+  test app/profile with seeded data. App-data clearing and fresh installation
+  require authorization for the exact target and owned throwaway state.
+- **Restrictions and costs:** check the installed SDK, Java/Gradle compatibility,
+  emulator acceleration and available memory/storage before an authorized run.
+  Follow supply-chain policy before acquiring a missing tool or system image.
 
 ## Compose Desktop / Multiplatform
 

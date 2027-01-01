@@ -49,6 +49,8 @@ Choose the techniques that fit the risk; not every change needs all of them.
 
 ## Practices
 
+- **Test integrity.** Never delete, disable or skip failing tests, weaken assertions, copy current output into expectations, or add suppressions or baselines to conceal a defect. Fix the cause. If a changed requirement changes the expected behavior, document why and test the new contract. Justify any temporary disablement and track its removal.
+
 - **Tests are part of "done":** implement → test → verify → then commit on request. Never declare new behavior complete with missing or failing tests.
 - **Deterministic only:** no reliance on real wall-clock time, randomness, network, or test order. Fake the clock, seed randomness, mock external services, isolate state between tests (fresh fixtures, no shared mutable state).
 - **Tests leave no trace.** Remove every temp file or directory, test database, temporary process and port, background worker and open handle the test or helper creates, on pass or fail. Delete only resources the test owns, under a unique per-package prefix — never clear a shared temp directory or another process's files. Prefer the runner's teardown/fixtures; if an open handle keeps the run alive, close it at the source instead of masking it with a force-exit flag. Keep cleanup parallel-safe (unique names, no shared mutable state); do not serialise the suite to avoid it.
@@ -78,5 +80,21 @@ carry the same truthful evidence and known limitations as the final report.
 
 ## Stack tooling
 
+- **Android:** builds, JVM tests and lint are the normal validation level. Device or
+  emulator acceptance, APK installation and live backend operations require task
+  authorization. Follow the [Android preflight](languages/kotlin-android.md#runtime-test-preflight)
+  before an authorized runtime test. A prerequisite blocker immediately enters the
+  shared local waiting state and notifies the owner. Every command and wait has a
+  deadline, and test success requires observed assertions and diagnostics.
+- **Android test scheduling:** share one coroutine test scheduler across the main
+  dispatcher rule, injected dispatchers and `runTest`. Check the installed Compose
+  test API and import before assuming eager execution. A library's real-time
+  timeout can differ from virtual test time. Preserve existing test source sets,
+  fakes, Room migration fixtures and isolated databases.
+- **Gradle diagnosis:** compare configuration, dependency resolution and task
+  execution with a local `--profile` report. Identify a cache miss or slow task
+  before changing flags or dependencies. Keep reports in ignored output, measure
+  one justified change at a time and preserve shared Gradle daemons. Build scans
+  upload project information and need the owner's authorization.
 - **Node / NestJS:** Jest or Vitest + the NestJS testing module; `supertest` for HTTP/controller tests; `mongodb-memory-server` or a disposable test DB for repository/integration tests.
 - **Angular:** the project's configured runner (Jest/Vitest or Karma/Jasmine); component tests via Testing Library / component harnesses; assert signals/`computed` through their public effects; mock HTTP with `HttpTestingController`.
