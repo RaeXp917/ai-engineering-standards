@@ -142,11 +142,16 @@ IDs or empty to inherit. The local renderer has no `auto_compact_window` setting
 and still disables Claude attribution. With automatic wrapping absent use the
 manual queue invocation. Existing wrappers recognize already queued commands.
 
-| Boundary | Claude Code | Codex |
-| --- | --- | --- |
-| Before tool use | `settings.json` guard for shell and file tools, separate existing queue wrapper | `hooks.json` guard for Bash (including unified exec) and apply_patch. Queue invocation remains explicit to preserve approval semantics. |
-| Tool results | PostToolUse requests a shape-preserving `updatedToolOutput` | PostToolUse requests a block with fixed feedback for sensitive Bash/MCP results. It cannot supply an equivalent typed replacement. |
-| Activation | Reload settings in a new session. Check client policy and hook support. | Review and trust each new or changed definition in `/hooks`. Untrusted hooks are skipped. No trust bypass or Windows sandbox activation. |
+| Boundary | Claude Code | Codex | OpenCode 2.x |
+| --- | --- | --- | --- |
+| Before tool use | `settings.json` guard for shell and file tools, separate existing queue wrapper | `hooks.json` guard for Bash (including unified exec) and apply_patch. Queue invocation remains explicit to preserve approval semantics. | The plugin's `execute.before` hook applies the same guard to shell, read, edit, write, patch, grep and glob calls before OpenCode evaluates its own permission rules, which still apply. It can only refuse. |
+| Tool results | PostToolUse requests a shape-preserving `updatedToolOutput` | PostToolUse requests a block with fixed feedback for sensitive Bash/MCP results. It cannot supply an equivalent typed replacement. | `execute.after` masks results and errors before the model receives them. |
+| Activation | Reload settings in a new session. Check client policy and hook support. | Review and trust each new or changed definition in `/hooks`. Untrusted hooks are skipped. No trust bypass or Windows sandbox activation. | Loaded with the plugin. Restart the client and its background service after an update. A guard or filter that cannot run refuses the call or withholds the result. |
+
+OpenCode limits: its plugin API cannot rewrite live shell progress, and OpenCode keeps its own unmasked
+copies of tool input and shell output under its data folder. Subagent results pass unmasked because they
+carry the session ID needed to resume the subagent; the subagent's own tool results are masked. Commands
+the owner types directly are not tool calls.
 
 These are best-effort checks on supported tool paths. They cannot control arbitrary
 programs, shell expansion, client transcripts, prior writes or telemetry. Hooks can
@@ -179,7 +184,7 @@ never reads or stores transcripts and sends no network traffic.
 | --- | --- |
 | Claude Code | Immediate `PermissionRequest`, tool start/result/failure, `AskUserQuestion`, MCP elicitation, streamed display progress, Stop, StopFailure and Interrupt. The terminal `Notification` fallback for a sandbox network prompt can arrive after Claude's own roughly six-second delay. Ordinary idle prompts are ignored. |
 | Codex | `PermissionRequest`, supported tool calls and results, prompt/turn boundaries and model request outcomes. In `/hooks`, review and trust the new `watchdog_codex.py` commands before relying on them. Approval replies and some user-input paths have no dedicated hook. A later matching result or turn boundary resolves the recorded wait. A plain-text shell result establishes settlement. Exit status requires structured metadata or the heavy queue. |
-| OpenCode | The existing V2 plugin observes permission requests/replies, form creation/reply/cancellation, tool start/outcome, and execution/model/streaming states. Reload the client to pick up a changed local plugin. The existing permission policy determines whether approval is requested. The command guard and output redaction are not installed for OpenCode. |
+| OpenCode | The existing V2 plugin observes permission requests/replies, form creation/reply/cancellation, tool start/outcome, and execution/model/streaming states. Reload the client to pick up a changed local plugin. The existing permission policy determines whether approval is requested. |
 
 Permission and input notices are deduplicated and receive one reminder after 120
 seconds. A toast Windows did not accept is retried up to three times. Claude Code and
@@ -189,6 +194,13 @@ the end of the turn, so one that runs past 120 seconds can still get the reminde
 An ordinary tool failure raises no toast, because the agent already sees it. A failed model
 turn, an expired deadline and the third equivalent failure within ten minutes of each other
 do. The queue also tells the agent to stop retrying at that point.
+Each session is tied to its client process by PID and start time. When that process has ended, or
+its PID belongs to a later process, the session's open waits and running calls are closed within about
+a second. A wait is never closed because of its age, and a process that cannot be identified or
+inspected counts as alive. A queued command is tied to the one tool call that started it, and only when
+that call is the sole active one with this command in the same client process. An identical command from
+another agent therefore cannot clear a pending approval, hide a stall or add to a retry count. When two
+agents inside one client run the same command, neither is matched, so one may get an unneeded reminder.
 An unresolved operation without progress becomes `SUSPECTED_STALL` and requests
 inspection. A healthy idle session has no stall timer. A quiet active operation may
 be reported as suspected when the client has no observable progress event. A queue run inside
@@ -252,7 +264,8 @@ Test runners, builds, type-checks and linters (`npm test`, `ng build`, `tsc`, `j
 - POSIX workers use a process group. Linux also cleans up adopted descendants that create a separate session. On macOS, descendants that deliberately detach from the process group are outside this cleanup guarantee.
 - A heavy command that calls another heavy command doesn't wait in the queue twice.
 - Automatic wrappers close unavailable stdin. Run interactive tools in an attended terminal. PowerShell background launches with tool pipe redirection or `-NoNewWindow` need `-Wait` for finite work, or an independent hidden process without inherited tool handles for a service.
-- Queue status shows `QUEUED` separately from `RUNNING`, elapsed time and time since observed output. An execution deadline returns 124, distinct from queue wait expiry (75). Existing Gradle daemons are outside the workload; queued Gradle defaults to a one-shot launch. Keep services, device tooling and watch processes outside a queued build command.
+- Queue status shows `QUEUED` separately from `RUNNING`, elapsed time and time since observed output. An execution deadline returns 124, distinct from queue wait expiry (75). Keep services, device tooling and watch processes outside a queued build command.
+- **Gradle daemons.** On Windows a queued Gradle build started by Claude Code or OpenCode uses a daemon that belongs to its queue slot (private registry in `~/.agent-workflows/gradle/slot-<n>`, ends after 10 idle minutes). Only the slot holder can use it, and a deadline or cancellation ends it with the build. Codex, unidentified callers and POSIX keep a one-shot Gradle. Daemons of Android Studio or your own terminal are never used or stopped. Measured on an 880-file Kotlin app (Gradle 9.3.1, AGP 9.1.1): incremental build 40 s one-shot and 12 to 14 s with the daemon, no changes 17 s and 4 s, clean build 107 s and 71 s.
 - If the lock dir can't be written (e.g. a sandbox without it in its writable roots), the command still runs, unqueued, with a warning.
 - **Unicode is kept end to end.** The hook reads its JSON as strict UTF-8 (input that is not UTF-8 is left unwrapped and unchanged); bash gets the command through the environment and PowerShell through `-EncodedCommand`; the log preserves non-sensitive output bytes and masks detected secrets before writing, and the summary is written as UTF-8, with bytes that are not UTF-8 shown as `\xNN` escapes, never as `U+FFFD`.
 - **`--shell powershell` requires PowerShell 7 (`pwsh`).** Without it the queue exits 127 with instructions instead of falling back to Windows PowerShell 5.1, which reads and writes BOM-less UTF-8 files as ANSI (Greek became `?`). Every queued PowerShell command starts with UTF-8 console output and `$OutputEncoding`, so its stdout, stderr and native output do not depend on the caller's console code page, and runs with `-OutputFormat Text` so stderr stays plain text rather than CLIXML.
@@ -269,6 +282,7 @@ python3 ~/.agent-workflows/bin/heavy.py run --shell bash -- "npm test"        # 
 | `AW_HEAVY_SLOTS` | `2` | concurrent heavy commands |
 | `AW_HEAVY_MAX_WAIT` | `480` | seconds to wait for a slot before giving up (exit 75). Keep it under Claude Code's 10-minute tool timeout |
 | `AW_HEAVY_GRADLE_SECONDS` | `2700` | Gradle execution budget in seconds after acquiring the slot |
+| `AW_HEAVY_GRADLE_DAEMON` | unset | `0` = one-shot Gradle in every queued build |
 | `AW_HEAVY_BUILD_SECONDS` | `1800` | other builds |
 | `AW_HEAVY_TEST_SECONDS` | `1200` | test runners |
 | `AW_HEAVY_CHECK_SECONDS`, `AW_HEAVY_SHELL_SECONDS` | `900` | lint, type checks and explicitly queued shell commands |
@@ -277,8 +291,12 @@ python3 ~/.agent-workflows/bin/heavy.py run --shell bash -- "npm test"        # 
 | `AW_HEAVY_LOG_DIR` | `~/.agent-workflows/logs` | full-output logs |
 | `HEAVY_RAW` | unset | `1` = masked output, no summary |
 
-Claude Code's foreground shell limit is 10 minutes. Use the client's background tool mode
-for a workload that can exceed it. Normal permission prompts apply to the rewritten command.
+Start a Claude Code build that can exceed 10 minutes, queue wait included, with `run_in_background`. The
+queue hook keeps that flag. The queue's execution deadline still bounds the build, and stopping the
+background task ends the processes the queue owns. A foreground command that reaches the 10-minute limit
+moves to the background and keeps running: wait for its result, do not start it again. Unattended
+`claude -p` runs also have Claude Code's own background limit, which can be shorter than the queue's.
+Normal permission prompts apply to the rewritten command.
 OpenCode includes the queue and execution budgets in its shell wrapper timeout. A queue execution
 budget of `0` disables that operation's execution deadline. A suspected stall remains observable.
 
